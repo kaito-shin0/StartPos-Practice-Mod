@@ -1,0 +1,34 @@
+name: Build StartPos Practice+ Android64
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Android64
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Geode Mod
+        id: build
+        uses: geode-sdk/build-geode-mod@main
+        with:
+          sdk: given
+          target: Android64
+          build-config: Release
+
+      - name: Upload Geode package
+        uses: actions/upload-artifact@v4
+        with:
+          name: StartPos-Practice-Android64
+          path: ${{ steps.build.outputs.build-output }}
+          if-no-files-found: error
