@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.12.3
+- Fixed the GitHub Actions build failing before it compiled anything: the build action tried to install `sccache` and `tar` received a 431-byte error page instead of the archive ("This does not look like a tar archive"). The workflow now sets `ccache-variant: ""`, which skips that download step entirely.
+- This was a CI/tooling failure, not a mod source error. No mod code changed in this version.
+
 ## v1.12.2
 - Fixed the second build failure: the orb-scale guard used `if constexpr` inside **non-template** functions, so the compiler still checked `GameObject::m_baseScale`, which this SDK revision does not expose.
 - The accessors are now genuine templates (`baseScaleOf`, `waveTrailOf`, `canJudgeOrbScale`) whose `if constexpr` really discards the branch. Verified by compiling the file both with and without those members.

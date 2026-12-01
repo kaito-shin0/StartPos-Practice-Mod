@@ -25,6 +25,14 @@ jobs:
           sdk: given
           target: Android64
           build-config: Release
+          # The action otherwise installs sccache from a GitHub release at the
+          # start of the job. When that download is rate-limited or the release
+          # is briefly unavailable, curl saves an HTML/error page instead of the
+          # archive and `tar` fails with "This does not look like a tar archive"
+          # before a single line of the mod is compiled. Disabling the compiler
+          # cache makes the job independent of that download; builds are a bit
+          # slower but reliable.
+          ccache-variant: ""
 
       - name: Upload Geode package
         uses: actions/upload-artifact@v4
