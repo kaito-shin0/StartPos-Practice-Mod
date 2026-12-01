@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.12.1
+- Fixed the Android64 build failure in v1.12.0: the Back button looked up local copies through `GameLevelManager::getMainLevels()`, which does not exist in the 2.2091 bindings. It now uses `LocalLevelManager::m_localLevels`, behind `__has_include` and a `requires` guard.
+- The rest of the v1.12.0 changes below are unchanged.
+
 ## v1.12.0
 - **Fixed small / frozen orbs and a small wave trail after switching levels.** Entering the original from the StartPos copy (or going back) built the new scene while the old one was still fading out, so the object layer, scene, player and wave trail inherited the transition's half transform and orbs were created with a halved base scale. GD never re-applies those values, so the level stayed broken until it was re-entered.
 - Added a one-shot visual repair pass that runs for a few frames **only on levels entered by a switch**: it restores the object layer and scene scale to 1.0, re-matches the wave trail to the player (mini players keep their smaller trail), and rewinds orbs whose base scale was halved so their pulse animates again. Positions, physics, hitboxes and level data are never touched, and normal entries are left completely alone.
@@ -7,6 +11,7 @@
 - The profile now remembers which StartPos copy it was linked from (uploaded ID or local level name), saved in `auto-switch-profiles.txt`. Old profile files still load; the Back button appears once a link is saved again.
 - **Leaderboard safety:** both directions use one shared hand-off that pauses and freezes the old visit, opens a new scene with `PlayLayer::scene`, and copies no stats, objects, flags or transforms. The original guard is unchanged: an attempt is only recorded when it started at 0% with no StartPos, practice, test mode, replay or ignore-damage, and it never calls a completion or submission function. This is still not a ban guarantee.
 - Direction switches are guarded against late downloads, duplicate triggers, self-opening the level you are already in, and local copies that no longer exist.
+- Fixed the build: the local-copy lookup used a non-existent `GameLevelManager::getMainLevels()`; it now reads `LocalLevelManager::m_localLevels`, guarded by `__has_include` and a `requires` check so a future binding rename cannot break the build.
 
 ## v1.11.0
 - Discord messages now say where the run started: **Run N complete - StartPos** vs **Run N complete - from 0% to StartPos**, instead of two identical "Run N complete" titles.

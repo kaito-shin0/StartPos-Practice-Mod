@@ -4,6 +4,12 @@
 #include "Tracker.hpp"
 #include <Geode/Geode.hpp>
 #include <Geode/utils/async.hpp>
+#if __has_include(<Geode/binding/LocalLevelManager.hpp>)
+#include <Geode/binding/LocalLevelManager.hpp>
+#define SP_HAS_LOCAL_LEVELS 1
+#else
+#define SP_HAS_LOCAL_LEVELS 0
+#endif
 #include <arc/time/Sleep.hpp>
 
 using namespace geode::prelude;
@@ -119,6 +125,28 @@ static void rememberCloneOrigin(GJGameLevel* clone) {
             });
     }
 
+/// Local/editor copies are not in GameLevelManager; they live in
+/// LocalLevelManager::m_localLevels. Guarded so the mod still builds if a
+/// binding revision renames the field: then Back just reports the copy as gone.
+static GJGameLevel* findLocalCopy(std::string const& name, GJGameLevel* exclude) {
+#if SP_HAS_LOCAL_LEVELS
+    auto* manager = LocalLevelManager::sharedState();
+    if (!manager) return nullptr;
+    if constexpr (requires { manager->m_localLevels; }) {
+        auto* list = manager->m_localLevels;
+        if (!list) return nullptr;
+        for (auto* level : CCArrayExt<GJGameLevel*>(list)) {
+            if (!level || level == exclude) continue;
+            if (level->m_levelName == name) return level;
+        }
+    }
+#else
+    (void)name;
+    (void)exclude;
+#endif
+    return nullptr;
+}
+
 /// Finishes the current visit and swaps in a brand new scene for `level`.
 /// Nothing is copied between the two levels: no stats, no objects, no flags.
 /// The caller must have validated that `source` is still the live PlayLayer.
@@ -206,16 +234,11 @@ void requestReturnToClone() {
     }
 
     // Local/editor copy: reopen it by name from the player's own levels.
-    auto* manager = GameLevelManager::sharedState();
-    auto* list = manager->getMainLevels();
-    GJGameLevel* match = nullptr;
-    if (list) {
-        for (auto* level : CCArrayExt<GJGameLevel*>(list)) {
-            if (!level || level->m_levelName != profile->backName) continue;
-            if (level != current) { match = level; break; }
-        }
+    auto* match = findLocalCopy(profile->backName, current);
+    if (!match) {
+        fail("Could not find that local StartPos copy. Open it once from the editor.");
+        return;
     }
-    if (!match) { fail("Could not find that local StartPos copy. Open it once from the editor."); return; }
     handOff(source, match, "Back to StartPos copy.");
 }
 
