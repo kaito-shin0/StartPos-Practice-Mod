@@ -4,6 +4,9 @@
 #include <Geode/binding/GameObject.hpp>
 #include <Geode/binding/PlayLayer.hpp>
 #include <Geode/binding/PlayerObject.hpp>
+#if __has_include(<Geode/binding/HardStreak.hpp>)
+#include <Geode/binding/HardStreak.hpp>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -29,28 +32,44 @@ namespace {
     // discards the branch: in a non-template function the compiler still checks
     // every branch, which is exactly what failed to build v1.12.0/v1.12.1.
 
-    /// Authored (un-animated) scale of an object. Returns 0 when the SDK exposes
-    /// no such field, which callers read as "cannot judge, leave it alone".
+    /// Authored (un-animated) scale of an object. GD stores this as
+    /// m_startScaleX/Y (there is no m_baseScale field, which is why v1.12.x
+    /// silently repaired nothing). Returns 0 when the SDK exposes no such field,
+    /// which callers read as "cannot judge, leave it alone".
     template <class T>
     float baseScaleOf(T* object) {
-        if constexpr (requires { object->m_baseScale; }) {
-            return object->m_baseScale;
+        if constexpr (requires { object->m_startScaleX; }) {
+            const float value = object->m_startScaleX;
+            return std::isfinite(value) && value > 0.f ? value : 0.f;
         } else {
             (void)object;
             return 0.f;
         }
     }
 
-    /// Wave trail node, or nullptr when this SDK build has no such member.
+    /// Wave trail thickness. HardStreak draws with m_waveSize, which GD keeps in
+    /// sync with the player's scale; when it is left small the trail renders
+    /// thin no matter what the node's own scale is.
     template <class T>
-    cocos2d::CCNode* waveTrailOf(T* player) {
+    float* waveSizeOf(T* trail) {
+        if constexpr (requires { trail->m_waveSize; }) return &trail->m_waveSize;
+        else { (void)trail; return nullptr; }
+    }
+
+    /// GD's base wave trail thickness for a normal-size player.
+    constexpr float kDefaultWaveSize = 20.f;
+
+    /// The trail must keep its concrete type so its own fields stay reachable:
+    /// erasing it to CCNode* here made every m_waveSize check fail silently.
+    /// Returns nullptr when this SDK build has no m_waveTrail member.
+    template <class T>
+    auto* waveTrailOf(T* player) {
         if constexpr (requires { player->m_waveTrail; }) {
-            if constexpr (requires { static_cast<cocos2d::CCNode*>(player->m_waveTrail); }) {
-                return static_cast<cocos2d::CCNode*>(player->m_waveTrail);
-            }
+            return player->m_waveTrail;
+        } else {
+            (void)player;
+            return static_cast<cocos2d::CCNode*>(nullptr);
         }
-        (void)player;
-        return nullptr;
     }
 
     /// True when this SDK build can compare an orb's scale with its authored one.
@@ -58,7 +77,7 @@ namespace {
     /// constexpr bool is still type-checked eagerly and breaks the build.
     template <class T = GameObject>
     constexpr bool canJudgeOrbScale() {
-        return requires(T* object) { object->m_baseScale; };
+        return requires(T* object) { object->m_startScaleX; };
     }
 
     bool isOrb(GameObject* object) {
@@ -160,10 +179,25 @@ bool VisualRepair::repair(PlayLayer* layer, Sample const& s, bool& changed) {
     // Only the trail is re-matched, because the trail must follow the player.
     auto fixPlayer = [&](PlayerObject* player) {
         if (!player) return;
-        if (auto* trail = waveTrailOf(player)) {
-            const float want = trailFix(trail->getScale(), player->getScale());
-            if (want != trail->getScale()) {
-                trail->setScale(want);
+        auto* trail = waveTrailOf(player);
+        if (!trail) return;
+
+        const float playerScale = player->getScale();
+        const float want = trailFix(trail->getScale(), playerScale);
+        if (want != trail->getScale()) {
+            trail->setScale(want);
+            changed = true;
+        }
+
+        // Thickness: GD's default is a multiple of the player scale. Only
+        // restored when it is clearly the halved/init value (0 or <= half of
+        // what a 1.0 player would use), so custom wave sizes are left alone.
+        if (float* size = waveSizeOf(trail)) {
+            if (!std::isfinite(*size) || *size <= 0.f) {
+                *size = kDefaultWaveSize * (playerScale > 0.f ? playerScale : 1.f);
+                changed = true;
+            } else if (halved(*size, kDefaultWaveSize * (playerScale > 0.f ? playerScale : 1.f))) {
+                *size = kDefaultWaveSize * (playerScale > 0.f ? playerScale : 1.f);
                 changed = true;
             }
         }

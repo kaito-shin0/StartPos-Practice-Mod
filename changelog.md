@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.12.4
+- **Fixed the orb repair doing nothing.** GD's authored object scale is `m_startScaleX/Y`; there is no `m_baseScale` field, so the v1.12.2 guard always skipped the orb pass. Orbs whose authored scale arrived halved are now compared and restored correctly.
+- **Fixed small wave trails.** The trail's thickness is `HardStreak::m_waveSize`, which this mod never touched. It is now restored to the player-scaled default when it is zero/unset or clearly halved, and left alone when you use a custom size.
+- Fixed an internal bug where the trail was type-erased to `CCNode*`, which silently skipped the thickness check.
+- **Fixed the Back button overlapping Practice+.** Both buttons are now laid out right-to-left from the screen edge using their real widths instead of fixed pixel offsets, so they never overlap on any screen size.
+- Orbs that render at the wrong size *without* a halved authored scale, or a pulse that still does not run, are not fixed by this. See the notes in the README.
+
 ## v1.12.3
 - Fixed the GitHub Actions build failing before it compiled anything: the build action tried to install `sccache` and `tar` received a 431-byte error page instead of the archive ("This does not look like a tar archive"). The workflow now sets `ccache-variant: ""`, which skips that download step entirely.
 - This was a CI/tooling failure, not a mod source error. No mod code changed in this version.

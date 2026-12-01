@@ -758,32 +758,40 @@ class $modify(SPPauseLayer, PauseLayer) {
         if (!tracker.hasStartPos() && !layer->originalLocked()) return;
         tracker.save();
 
-        // ---- "Practice+" button ----
+        // ---- Practice+ / Back buttons ----
+        // Laid out right-to-left from the screen edge using each sprite's real
+        // width, so the two never overlap on any screen size. Fixed pixel
+        // offsets previously made a wide "Practice+" label sit on top of "Back".
         if (m_mainLayer) {
             const auto win = CCDirector::get()->getWinSize();
+            const float buttonScale = 0.7f;
+            const float gap = 8.f;
+            const float margin = 10.f;
 
             auto* menu = CCMenu::create();
             menu->setPosition({ 0.f, 0.f });
             menu->setID("practice-menu"_spr);
 
-            auto* button = CCMenuItemSpriteExtra::create(
-                ButtonSprite::create("Practice+", "goldFont.fnt", "GJ_button_01.png", 0.7f),
-                this, menu_selector(SPPauseLayer::onOpenPractice)
-            );
-            button->setPosition({ win.width - 58.f, 34.f });
-            menu->addChild(button);
+            float rightEdge = win.width - margin;
 
-            // ---- "Back to StartPos" button (linked originals only) ----
-            // Same placement row as Practice+, so it is reachable with a thumb
-            // on mobile and never covers GD's own pause buttons.
             if (layer->originalLocked() && sp::autoswitch::canReturnToClone()) {
                 auto* back = CCMenuItemSpriteExtra::create(
-                    ButtonSprite::create("Back", "goldFont.fnt", "GJ_button_02.png", 0.7f),
+                    ButtonSprite::create("Back", "goldFont.fnt", "GJ_button_02.png", buttonScale),
                     this, menu_selector(SPPauseLayer::onBackToStartPos)
                 );
-                back->setPosition({ win.width - 132.f, 34.f });
+                const float width = back->getContentSize().width * buttonScale;
+                back->setPosition({ rightEdge - width / 2.f, 34.f });
+                rightEdge -= width + gap;
                 menu->addChild(back);
             }
+
+            auto* button = CCMenuItemSpriteExtra::create(
+                ButtonSprite::create("Practice+", "goldFont.fnt", "GJ_button_01.png", buttonScale),
+                this, menu_selector(SPPauseLayer::onOpenPractice)
+            );
+            const float width = button->getContentSize().width * buttonScale;
+            button->setPosition({ rightEdge - width / 2.f, 34.f });
+            menu->addChild(button);
 
             m_mainLayer->addChild(menu, 20);
         }

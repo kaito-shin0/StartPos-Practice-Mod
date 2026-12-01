@@ -17,7 +17,7 @@ namespace {
         cocos2d::CCScene scene;
         cocos2d::CCNode layer;
         PlayerObject player;
-        cocos2d::CCNode trail;
+        HardStreak trail;
         PlayLayer play;
         std::vector<GameObject*> objects;
         std::deque<GameObject> storage; // stable addresses: objects[] holds raw pointers
@@ -35,7 +35,7 @@ namespace {
             auto& orb = storage.back();
             orb.m_objectID = 36;
             orb.setScale(scale);
-            orb.m_baseScale = base;
+            orb.m_startScaleX = base;
             objects.push_back(&orb);
         }
 
@@ -44,7 +44,7 @@ namespace {
             auto& obj = storage.back();
             obj.m_objectID = 211; // random non-orb
             obj.setScale(scale);
-            obj.m_baseScale = scale;
+            obj.m_startScaleX = scale;
             objects.push_back(&obj);
         }
     };
@@ -171,6 +171,45 @@ int main() {
         CHECK(base == 1.f);
         CHECK(rewindOrbAnimations(&f.play, 4096) == 2);
         CHECK(rewindOrbAnimations(&f.play, 4096) == 0); // idempotent
+    }
+
+    /* ---- 9. wave trail thickness (m_waveSize) is restored, not just scale ---- */
+    {
+        Fixture f;
+        f.trail.setScale(1.f);
+        f.trail.m_waveSize = 0.f;   // initial value GD leaves when it skips setup
+        f.addOrb(1.f, 1.f);
+        auto* p = &f.play;
+        VisualRepair repair;
+        repair.arm();
+        repair.tick(p);
+        CHECK(f.trail.m_waveSize > 0.f);
+    }
+
+    /* ---- 10. a custom wave size is not overwritten ---- */
+    {
+        Fixture f;
+        f.trail.m_waveSize = 35.f;
+        f.player.setScale(1.f);
+        auto* p = &f.play;
+        VisualRepair repair;
+        repair.arm();
+        repair.tick(p);
+        CHECK(f.trail.m_waveSize == 35.f);
+    }
+
+    /* ---- 11. mini player gets a proportionally smaller trail, not full size ---- */
+    {
+        Fixture f;
+        f.player.setScale(0.5f);
+        f.trail.setScale(0.5f);
+        f.trail.m_waveSize = 20.f; // full-size thickness on a mini player
+        auto* p = &f.play;
+        VisualRepair repair;
+        repair.arm();
+        repair.tick(p);
+        CHECK(f.trail.m_waveSize <= 20.f);
+        CHECK(f.player.getScale() == 0.5f);
     }
 
     std::cout << "PASS visual repair pass (" << checks << " checks)\n";

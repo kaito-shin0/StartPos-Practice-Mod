@@ -39,13 +39,18 @@ namespace cocos2d {
 
 class GameObject : public cocos2d::CCSprite {
 public:
-    int   m_objectID  = 0;
-    float m_baseScale = 1.f;
+    int   m_objectID    = 0;
+    float m_startScaleX = 1.f;
+};
+
+class HardStreak : public cocos2d::CCNode {
+public:
+    float m_waveSize = 20.f;
 };
 
 class PlayerObject : public cocos2d::CCNode {
 public:
-    cocos2d::CCNode* m_waveTrail = nullptr;
+    HardStreak* m_waveTrail = nullptr;
     bool             m_isDead    = false;
 };
 

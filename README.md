@@ -1,4 +1,4 @@
-# StartPos Practice+ (v1.12.3)
+# StartPos Practice+ (v1.12.4)
 
 **by KaitoShin0. Android64-first.** The internal ID stays
 `waffleworks.startpos-practice` so this replaces the existing mod and keeps its
@@ -42,6 +42,16 @@ StartPos copy in a fresh `PlayLayer`, so the copy starts from its own 0% instead
 of restoring a mid-level state. The copy is remembered per profile (uploaded ID
 or local name) in `auto-switch-profiles.txt`; older profile files still load, and
 Back appears once a link has been saved again.
+
+### Known limit of the orb fix
+
+The repair restores three things it can measure: the level's object-layer/scene
+scale, the wave trail's scale and thickness, and orbs whose **authored** scale
+(`m_startScaleX/Y`) arrived halved. If your orbs still look small and still do
+not pulse after v1.12.4, then the cause is not one of those values and this
+repair cannot reach it. In that case the honest answer is that this mod does not
+fix your orb problem, and it should be left disabled rather than guessed at:
+forcing arbitrary scales onto objects risks changing hitboxes and gameplay.
 
 ## Original guard (not a ban guarantee)
 

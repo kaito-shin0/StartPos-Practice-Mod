@@ -8,11 +8,11 @@
   },
   "id": "waffleworks.startpos-practice",
   "name": "StartPos Practice+",
-  "version": "v1.12.3",
+  "version": "v1.12.4",
   "developers": [
     "KaitoShin0"
   ],
-  "description": "Android64 practice by KaitoShin0: save clone checkpoint maps, track 0% to each target on the original with Jump locked, jump back to the copy with Back, and use cleaner mobile menus. v1.12.3 fixes the Android build and the small/frozen orbs and small wave trails after a level switch. Existing clone practice, flukes and Discord recaps are preserved.",
+  "description": "Android64 practice by KaitoShin0: save clone checkpoint maps, track 0% to each target on the original with Jump locked, jump back to the copy with Back, and use cleaner mobile menus. v1.12.4 fixes the Android build and the pause-button overlap and the small/frozen orbs and small wave trails after a level switch. Existing clone practice, flukes and Discord recaps are preserved.",
   "tags": [
     "gameplay",
     "utility",
