@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.12.2
+- Fixed the second build failure: the orb-scale guard used `if constexpr` inside **non-template** functions, so the compiler still checked `GameObject::m_baseScale`, which this SDK revision does not expose.
+- The accessors are now genuine templates (`baseScaleOf`, `waveTrailOf`, `canJudgeOrbScale`) whose `if constexpr` really discards the branch. Verified by compiling the file both with and without those members.
+- When the SDK has no authored-scale field, the orb pass is skipped instead of guessing, and the container/trail/scheduler repairs still run.
+
 ## v1.12.1
 - Fixed the Android64 build failure in v1.12.0: the Back button looked up local copies through `GameLevelManager::getMainLevels()`, which does not exist in the 2.2091 bindings. It now uses `LocalLevelManager::m_localLevels`, behind `__has_include` and a `requires` guard.
 - The rest of the v1.12.0 changes below are unchanged.

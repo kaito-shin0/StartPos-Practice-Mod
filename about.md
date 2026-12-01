@@ -5,7 +5,7 @@
 A StartPos practice assistant with **Blitzkrieg-style Run progression** and a
 **goal indicator** for Geometry Dash 2.2091 (Geode 6.0.0).
 
-### v1.12.1 - visual fix and Back button
+### v1.12.2 - visual fix and Back button
 
 * **Orbs and wave trail look normal again after a switch.** The new level used to
   be built while the old one was still fading, so the object layer, scene, player

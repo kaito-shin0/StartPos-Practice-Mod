@@ -1,4 +1,4 @@
-# StartPos Practice+ (v1.12.1)
+# StartPos Practice+ (v1.12.2)
 
 **by KaitoShin0. Android64-first.** The internal ID stays
 `waffleworks.startpos-practice` so this replaces the existing mod and keeps its

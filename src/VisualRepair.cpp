@@ -24,22 +24,41 @@ namespace {
         1022, // green
     };
 
-    // Binding names differ slightly between SDK versions. These concepts let the
-    // repair compile either way instead of blocking the whole build on one field:
-    // when a member is absent the value is simply treated as "already correct".
-    template <class T>
-    concept HasBaseScale = requires(T* t) { t->m_baseScale; };
-    template <class T>
-    concept HasWaveTrail = requires(T* t) { t->m_waveTrail; };
+    // Binding names differ between SDK revisions, and a missing member must never
+    // break the whole build. These helpers are templates so `if constexpr` really
+    // discards the branch: in a non-template function the compiler still checks
+    // every branch, which is exactly what failed to build v1.12.0/v1.12.1.
 
-    float baseScaleOf(GameObject* object) {
-        if constexpr (HasBaseScale<GameObject>) return object->m_baseScale;
-        else return object->getScale();
+    /// Authored (un-animated) scale of an object. Returns 0 when the SDK exposes
+    /// no such field, which callers read as "cannot judge, leave it alone".
+    template <class T>
+    float baseScaleOf(T* object) {
+        if constexpr (requires { object->m_baseScale; }) {
+            return object->m_baseScale;
+        } else {
+            (void)object;
+            return 0.f;
+        }
     }
 
-    auto waveTrailOf(PlayerObject* player) {
-        if constexpr (HasWaveTrail<PlayerObject>) return player->m_waveTrail;
-        else return static_cast<cocos2d::CCNode*>(nullptr);
+    /// Wave trail node, or nullptr when this SDK build has no such member.
+    template <class T>
+    cocos2d::CCNode* waveTrailOf(T* player) {
+        if constexpr (requires { player->m_waveTrail; }) {
+            if constexpr (requires { static_cast<cocos2d::CCNode*>(player->m_waveTrail); }) {
+                return static_cast<cocos2d::CCNode*>(player->m_waveTrail);
+            }
+        }
+        (void)player;
+        return nullptr;
+    }
+
+    /// True when this SDK build can compare an orb's scale with its authored one.
+    /// A variable template so the `requires` is evaluated lazily: a plain
+    /// constexpr bool is still type-checked eagerly and breaks the build.
+    template <class T = GameObject>
+    constexpr bool canJudgeOrbScale() {
+        return requires(T* object) { object->m_baseScale; };
     }
 
     bool isOrb(GameObject* object) {
@@ -86,7 +105,7 @@ int countOrbs(PlayLayer* layer, int maxObjects, float* firstScale, float* firstB
         if (!isOrb(object)) continue;
         if (found == 0) {
             scale = object->getScale();
-            base  = baseScaleOf(object);
+            base  = baseScaleOf(object); // 0 when the field is unavailable
         }
         if (++found >= maxObjects) break;
     }
@@ -102,6 +121,7 @@ int rewindOrbAnimations(PlayLayer* layer, int maxObjects) {
     for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
         if (!isOrb(object)) continue;
         const float base = baseScaleOf(object);
+        if (base <= 0.f) continue; // no authored scale in this SDK: never guess
         const float current = object->getScale();
         if (!halved(current, base)) continue;
 
@@ -171,7 +191,7 @@ bool VisualRepair::repair(PlayLayer* layer, Sample const& s, bool& changed) {
     const bool containersHealthy =
         !containerBroken(layer->m_objectLayer ? layer->m_objectLayer->getScale() : 1.f) &&
         !containerBroken(CCDirector::get()->getRunningScene() ? CCDirector::get()->getRunningScene()->getScale() : 1.f);
-    if (s.orbs > 0 && containersHealthy) {
+    if (s.orbs > 0 && containersHealthy && canJudgeOrbScale()) {
         if (rewindOrbAnimations(layer, 4096) > 0) changed = true;
     }
     return changed;
