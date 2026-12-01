@@ -5,6 +5,18 @@
 A StartPos practice assistant with **Blitzkrieg-style Run progression** and a
 **goal indicator** for Geometry Dash 2.2091 (Geode 6.0.0).
 
+### v1.12.0 - visual fix and Back button
+
+* **Orbs and wave trail look normal again after a switch.** The new level used to
+  be built while the old one was still fading, so the object layer, scene, player
+  and wave trail kept the transition's half transform and orbs never started
+  their pulse. A short repair pass now runs only on levels entered by a switch.
+* **Back button** in the pause menu of a linked original reopens your StartPos
+  copy in a fresh level, so it starts clean instead of restoring a mid-level state.
+* **Leaderboard safety** is unchanged: nothing is submitted or simulated on the
+  original, and only attempts that started at 0% without StartPos/practice/test
+  mode/replay/ignore-damage are recorded.
+
 ### How Runs & Sessions Work
 
 **Linked original mode:** save the original ID in the clone's Profile popup.

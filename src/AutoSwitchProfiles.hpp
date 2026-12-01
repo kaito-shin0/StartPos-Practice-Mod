@@ -21,6 +21,11 @@ namespace sp::autoswitch {
         std::string statsKey;
         // Value-only checkpoints copied from the clone. No live GameObject pointers.
         std::vector<StartPosInfo> checkpoints;
+        // StartPos copy this profile was linked from, used by the Back button.
+        // backLevelID > 0 means an uploaded level; 0 means a local/editor copy
+        // that is found by backName. Values only, never live object pointers.
+        int         backLevelID = 0;
+        std::string backName;
     };
 
     /// Accepts only a plain decimal level ID between 1 and 2,000,000,000.
@@ -80,6 +85,8 @@ namespace sp::autoswitch {
         bool hasOriginal(int originalID);
         bool link(std::string const& cloneKey, int originalID);
         bool capture(std::string const& cloneKey, std::vector<StartPosInfo> const& poses);
+        /// Remembers which StartPos copy this profile came from (Back button).
+        bool rememberOrigin(std::string const& cloneKey, int levelID, std::string const& name);
         std::string originalStatsKey(Profile const& profile) const;
         void save();
         std::size_t size() const;

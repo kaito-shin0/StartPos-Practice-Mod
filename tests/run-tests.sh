@@ -18,3 +18,9 @@ trap 'rm -rf "$BUILD"' EXIT
   "$ROOT/tests/original_tests.cpp" "$ROOT/src/Tracker.cpp" "$ROOT/src/AutoSwitchProfiles.cpp" -o "$BUILD/original-tests"
 "$BUILD/original-tests" "$BUILD/original"
 "$BUILD/original-tests" "$BUILD/original" --reload
+"${CXX:-g++}" -std=c++20 -Wall -Wextra -Werror -I"$ROOT/src" \
+  "$ROOT/tests/visual_tests.cpp" -o "$BUILD/visual-tests"
+"$BUILD/visual-tests"
+"${CXX:-g++}" -std=c++20 -Wall -Wextra -Werror -Itests/stubs -Isrc \
+  "$ROOT/tests/visual_repair_tests.cpp" "$ROOT/src/VisualRepair.cpp" "$ROOT/tests/stubs/stub_impl.cpp" -o "$BUILD/visual-repair-tests"
+"$BUILD/visual-repair-tests"

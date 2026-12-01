@@ -26,6 +26,8 @@ int main(int argc, char** argv) {
         auto& store = ProfileStore::get();
         auto* p = store.forOriginal(123456);
         CHECK(p && p->key == "clone-A" && p->checkpoints.size() == 3);
+        // v1.12.0 Back-button target survives a restart.
+        CHECK(p->backLevelID == 424242 && p->backName == "My clone");
         for (auto const& point : p->checkpoints) CHECK(point.object == nullptr);
         auto& tracker = Tracker::get();
         tracker.load(store.originalStatsKey(*p), "Original Demon", 123456);
@@ -45,6 +47,7 @@ int main(int argc, char** argv) {
     auto& a = store.forLevel("clone-A", "My clone");
     CHECK(store.capture(a.key, clone));
     CHECK(store.link(a.key, 123456));
+    CHECK(store.rememberOrigin(a.key, 424242, "My clone"));
     CHECK(a.originalLevelID == 123456 && a.nextRun == 1);
     CHECK(store.forOriginal(123456)->key == "clone-A");
     CHECK(store.forOriginal(123456)->checkpoints[0].object == nullptr);
@@ -107,6 +110,13 @@ int main(int argc, char** argv) {
     CHECK(tracker.selectRun(3));
     CHECK(sessionLinkLabel(tracker.sessions()[0]) == "0%->SP3");
     CHECK(!tracker.selectRun(0) && !tracker.selectRun(4));
+
+    auto& local = store.forLevel("clone-local-3-My_Level", "My Level");
+    CHECK(store.rememberOrigin(local.key, 0, "My Level"));
+    CHECK(local.backLevelID == 0 && local.backName == "My Level");
+    CHECK(!store.rememberOrigin("nope", 5, "x"));   // unknown key is refused
+    CHECK(!store.rememberOrigin(local.key, 0, "")); // nothing to remember
+    CHECK(local.backName == "My Level");            // rejected call did not clear it
 
     auto& second = store.forLevel("clone-B", "Other clone");
     auto points = clone; points[0].percent = 8.5f;

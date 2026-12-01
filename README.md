@@ -1,4 +1,4 @@
-# StartPos Practice+ (v1.11.0)
+# StartPos Practice+ (v1.12.0)
 
 **by KaitoShin0. Android64-first.** The internal ID stays
 `waffleworks.startpos-practice` so this replaces the existing mod and keeps its
@@ -28,6 +28,20 @@ Original stats use their own `original-zero-<id>-<profile>` key. Clone stats and
 existing checklists are preserved. Multiple clones keep separate maps; the last
 explicitly saved link selects which clone map an original uses. Re-save another
 clone's link to select it. Ambiguous legacy links are not silently merged.
+
+## Visual fix and Back button (v1.12.0)
+
+A level switch now runs a one-shot visual repair pass on the new level: object
+layer and scene scale back to 1.0, wave trail re-matched to the player, and orbs
+whose base scale arrived halved are rewound so they pulse again. It runs for a
+few frames only on switched entries, and never changes positions, physics,
+hitboxes or level data.
+
+While playing a linked original, the pause menu shows **Back**. It reopens the
+StartPos copy in a fresh `PlayLayer`, so the copy starts from its own 0% instead
+of restoring a mid-level state. The copy is remembered per profile (uploaded ID
+or local name) in `auto-switch-profiles.txt`; older profile files still load, and
+Back appears once a link has been saved again.
 
 ## Original guard (not a ban guarantee)
 

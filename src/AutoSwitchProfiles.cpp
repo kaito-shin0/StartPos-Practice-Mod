@@ -195,6 +195,13 @@ void ProfileStore::loadIfNeeded() {
         if (stream >> encodedStats && !encodedStats.empty() && encodedStats != "_") {
             profile.statsKey = decodeName(encodedStats);
         }
+        // v1.12.0 fields are optional: older profile files end after statsKey.
+        std::string encodedBackName;
+        int backID = 0;
+        if (stream >> backID) {
+            profile.backLevelID = (backID > 0 && parseLevelID(std::to_string(backID))) ? backID : 0;
+            if (stream >> encodedBackName) profile.backName = decodeName(encodedBackName);
+        }
         profile.name    = decodeName(encodedName);
         profile.enabled = enabled != 0;
         profile.nextRun = std::max(1, profile.nextRun);
@@ -278,6 +285,18 @@ bool ProfileStore::capture(std::string const& key, std::vector<StartPosInfo> con
     return true;
 }
 
+bool ProfileStore::rememberOrigin(std::string const& key, int levelID, std::string const& name) {
+    auto* p = find(key);
+    if (!p) return false;
+    // Nothing usable to remember: leave the existing back target untouched so a
+    // failed save can never wipe a working Back button.
+    const bool validID = levelID > 0 && parseLevelID(std::to_string(levelID));
+    if (!validID && name.empty()) return false;
+    p->backLevelID = validID ? levelID : 0;
+    p->backName = name;
+    return true;
+}
+
 std::string ProfileStore::originalStatsKey(Profile const& p) const {
     return "original-zero-" + std::to_string(p.originalLevelID) + "-" + encodeName(p.key);
 }
@@ -293,7 +312,8 @@ void ProfileStore::save() {
         file << "PROFILE " << key << ' ' << encodeName(profile.name) << ' '
              << profile.originalLevelID << ' ' << std::max(1, profile.nextRun) << ' '
              << (profile.enabled ? 1 : 0) << ' ' << profile.switches << ' '
-             << encodeName(profile.statsKey) << '\n';
+             << encodeName(profile.statsKey) << ' '
+             << profile.backLevelID << ' ' << encodeName(profile.backName) << '\n';
         for (auto const& point : profile.checkpoints) {
             file << "CHECKPOINT " << key << ' ' << point.index << ' ' << point.x << ' ' << point.y
                  << ' ' << point.percent << '\n';

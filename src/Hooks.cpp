@@ -14,6 +14,7 @@
 #include "WebhookPolicy.hpp"
 #include "AutoSwitch.hpp"
 #include "OriginalSafety.hpp"
+#include "VisualRepair.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -68,6 +69,8 @@ class $modify(SPPlayLayer, PlayLayer) {
         bool               completedThisAttempt = false;
         bool               autoSwitchTriggered = false;
         sp::OriginalSafety originalSafety;
+        sp::visual::VisualRepair visuals; // one-shot restore after a level switch
+        bool               switchedEntry = false; // arrived here from another level
         bool               safetyWarned = false;
         std::string        loadedLevelKey;
         float              lastPercent          = 0.f;     // last percent seen while playing
@@ -113,6 +116,7 @@ class $modify(SPPlayLayer, PlayLayer) {
         }
 
         m_fields->switchingStartPos    = false;
+        m_fields->switchedEntry        = false;
         m_fields->lastApplied          = m_startPosObject;
         m_fields->spawnX               = m_player1 ? m_player1->getPositionX() : 0.f;
         m_fields->advancedThisAttempt  = false;
@@ -187,7 +191,11 @@ class $modify(SPPlayLayer, PlayLayer) {
         auto& tracker = sp::Tracker::get();
         if (!m_fields->entered) {
             m_fields->entered = true;
+            m_fields->switchedEntry = sp::autoswitch::consumeSwitchedEntry();
             sp::autoswitch::onLevelEnter(m_level);
+            // Entering through a level switch is the only case that needs the
+            // visual repair pass; normal entries are left completely alone.
+            if (m_fields->switchedEntry) m_fields->visuals.arm();
             const bool original = this->originalLocked();
             m_fields->loadedLevelKey = original ? sp::autoswitch::currentTrackingKey() : sp::levelKey(m_level);
             tracker.load(m_fields->loadedLevelKey, m_level ? m_level->m_levelName : "",
@@ -439,6 +447,12 @@ class $modify(SPPlayLayer, PlayLayer) {
     void postUpdate(float dt) {
         PlayLayer::postUpdate(dt);
 
+        // Restores transforms/animations only on levels entered by a switch.
+        // Runs before any tracking work and never touches gameplay state.
+        if (m_fields->entered && m_fields->visuals.active()) {
+            m_fields->visuals.tick(this);
+        }
+
         if (!sp::settings().enabled) {
             if (m_fields->goal) m_fields->goal->setVisible(false);
             if (m_fields->overlay) m_fields->overlay->setVisible(false);
@@ -620,6 +634,7 @@ class $modify(SPPlayLayer, PlayLayer) {
         }
 
         PlayLayer::resetLevel();
+        m_fields->switchedEntry        = false;
         m_fields->lastApplied          = m_startPosObject;
         m_fields->spawnX               = m_player1 ? m_player1->getPositionX() : 0.f;
         m_fields->advancedThisAttempt  = false;
@@ -757,6 +772,19 @@ class $modify(SPPauseLayer, PauseLayer) {
             );
             button->setPosition({ win.width - 58.f, 34.f });
             menu->addChild(button);
+
+            // ---- "Back to StartPos" button (linked originals only) ----
+            // Same placement row as Practice+, so it is reachable with a thumb
+            // on mobile and never covers GD's own pause buttons.
+            if (layer->originalLocked() && sp::autoswitch::canReturnToClone()) {
+                auto* back = CCMenuItemSpriteExtra::create(
+                    ButtonSprite::create("Back", "goldFont.fnt", "GJ_button_02.png", 0.7f),
+                    this, menu_selector(SPPauseLayer::onBackToStartPos)
+                );
+                back->setPosition({ win.width - 132.f, 34.f });
+                menu->addChild(back);
+            }
+
             m_mainLayer->addChild(menu, 20);
         }
 
@@ -820,5 +848,20 @@ class $modify(SPPauseLayer, PauseLayer) {
 
     void onOpenPractice(CCObject*) {
         sp::PracticePopup::open();
+    }
+
+    /// Reopens the linked StartPos copy in a fresh PlayLayer. The pause menu is
+    /// closed first so the scene swap happens from a clean state.
+    void onBackToStartPos(CCObject*) {
+        // Re-check here as well: the button only exists on linked originals, and
+        // the handler must never run a switch from any other level.
+        auto* layer = static_cast<SPPlayLayer*>(PlayLayer::get());
+        if (!layer || !layer->originalLocked() || !sp::autoswitch::canReturnToClone()) {
+            Notification::create("Back is only available on a linked original.")->show();
+            return;
+        }
+        this->setKeypadEnabled(false);
+        this->removeFromParentAndCleanup(true);
+        sp::autoswitch::requestReturnToClone();
     }
 };
