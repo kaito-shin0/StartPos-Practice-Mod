@@ -2,58 +2,63 @@
 
 **by KaitoShin0** - focused on Android 64-bit.
 
-A StartPos practice assistant with **Blitzkrieg-style Run progression** and a
-**goal indicator** for Geometry Dash 2.2091 (Geode 6.0.0).
+A StartPos practice assistant with **one Run per StartPos** and a **goal
+indicator** for Geometry Dash 2.2091 (Geode 6.0.0).
 
-### v1.12.4 - visual fix and Back button
+### v1.13.0 - 0% happens inside the StartPos level
 
-* **Orbs and wave trail look normal again after a switch.** The new level used to
-  be built while the old one was still fading, so the object layer, scene, player
-  and wave trail kept the transition's half transform and orbs never started
-  their pulse. A short repair pass now runs only on levels entered by a switch.
-* **Back button** in the pause menu of a linked original reopens your StartPos
-  copy in a fresh level, so it starts clean instead of restoring a mid-level state.
-* **Leaderboard safety** is unchanged: nothing is submitted or simulated on the
-  original, and only attempts that started at 0% without StartPos/practice/test
-  mode/replay/ignore-damage are recorded.
+Every Run is now played from **0% in this level**, so you no longer need a second
+level, an ID to type in, or anything linked to the original:
 
-### How Runs & Sessions Work
+| Run | Plays from | Ends at |
+| --- | --- | --- |
+| Run 1 | 0% | StartPos 1 |
+| Run 2 | 0% | StartPos 2 |
+| ... | 0% | ... |
+| Run N | 0% | StartPos N |
+| Run N+1 | 0% | 100% |
 
-**Linked original mode:** save the original ID in the clone's Profile popup.
-Checkpoint metadata persists, so the original recognizes goals even without
-StartPos objects: Session 1 is **0% -> SP1**, Session 2 is **0% -> SP2**, etc.
-Select a goal, restart from 0%, and play normally. No StartPos is inserted.
-Jump, auto-jump and native StartPos switching are locked on linked originals.
+* **The original level is never opened, switched to or edited.** The old
+  "linked original" mode is gone, along with its Profile popup, the Back button
+  and the Discord webhook.
+* **Jump** moves you to a Run's StartPos with GD's own switcher, and **Next Run**
+  / **Prev Run** change which Run you are practising.
+* Each Run records its own deaths, time and best fluke (for example
+  `0% -> 70% (70%)`), with a tick when you reach the target.
 
-The original guard rejects known assisted attempts and requests native test
-mode for them. It is **not a leaderboard or ban guarantee**; disable other cheats.
+### How a Run works
 
-**Clone practice mode (unchanged):**
+1. The level must contain StartPos objects. On the first pause, Practice+ asks
+   once whether to track this level; choose **Enable**.
+2. Start the level normally (from 0%, not from a StartPos, and with practice
+   test mode, replay and ignore-damage off). That attempt counts for the
+   current Run.
+3. Reach the Run's StartPos. The Run is ticked and, with **Auto-advance** on,
+   the next Run becomes current, so your next respawn starts working toward the
+   following StartPos.
+4. A Run whose target is 100% needs a real level completion; a progress bar that
+   merely rounds up to 100% is not accepted.
 
-Suppose your level has **5 StartPos** objects (`SP1` .. `SP5`):
-
-* **Always starts on Run 1** (`skip 0`, 1 link per session):
-  `SP1 -> SP2`, `SP2 -> SP3`, `SP3 -> SP4`, `SP4 -> SP5`, `SP5 -> 100%`
-* **Run 2** (`skip 1`, 2 links per session):
-  `SP1 -> SP3`, `SP2 -> SP4`, `SP3 -> SP5`, `SP4 -> 100%`
-* Each next Run skips **1 more StartPos** per session, all the way to **Run 5** (`SP1 -> 100%`).
+Starting an attempt from a StartPos in GD's practice mode is never recorded as a
+0% run, so practice respawns cannot pollute your stats.
 
 ### Goal indicator
 
-A marker on the progress bar shows where the current session ends. In
-Session 1 (`10% - 20%`) it sits at **20%**, where StartPos 2 is, with a
-**Goal!** label under it. Change the text and the color in the mod settings;
-the default color is the same gold as the info overlay.
+A marker on the progress bar shows where the current Run ends, with a **Goal!**
+label under it. Change the text and colour in the mod settings; the default
+colour is the same gold as the overlay.
 
 ### Features
 
-* **Best flukes (ranked by % in between)** - SP8 (`80% -> 100%`, 20%) is beaten by SP7 (`70% -> 100%`, 30%), and SP1 (`10% -> 70%`, 60%) beats both. Shown in the in-game sidebar, the practice menu and Discord.
-* **Manual all-runs Discord recap** - open the `Practice+` pause menu and tap **Send recap** whenever you want a full recap of every tracked Run sent to Discord. Completing a Run also posts automatically, with short in-game status messages.
-* **Private by default** - no URL or messages until you opt in. Treat your webhook URL as a password; Geode stores it locally, not encrypted.
-* **Auto-advance & Next Run button** - complete every session in a Run to move to the next Run, or tap **Next Run** / **Prev Run** in the `Practice+` pause menu.
-* **Gameplay auto-check** - reaching a session's goal marks it completed.
-* **Run auto-switch** - on a clone from 0%, Run N targets StartPos #N; reach it and your configured original rated level opens. Each level keeps its own profile (original ID + run target), editable with a clean in-game **Profile** popup.
-* **Music-synced Jump & Auto-Jump** - jumping between any StartPos (e.g. StartPos 10 back to StartPos 1) recalculates song triggers and syncs the music immediately. Completing a session automatically teleports you to the next session when you die (`10 -> 9 -> 8` backward by default, or `5 -> 6 -> 7` forward).
-* **Per-Run & All-Runs stats** - attempts, deaths, time, best flukes and the checklist, saved per level.
+* **One Run per StartPos, all from 0%** - the last Run goes all the way to 100%.
+* **Best flukes** - the furthest you got past a Run's target, ranked by the span
+  covered (`0% -> 70%` is 70%), shown in the sidebar and the practice menu.
+* **Live overlay** - current Run, deaths, time and best fluke, in any corner.
+* **Jump / Next Run / Prev Run / Reset** and a per-Run tick list in the
+  `Practice+` pause menu.
+* **Per-Run and total stats** saved per level in `practice-runs-v2.txt`.
+* **Nothing is submitted.** Reaching a Run target is a practice milestone, not a
+  level completion; this mod never calls GD's completion or leaderboard
+  functions.
 
 Made with the [Geode SDK](https://geode-sdk.org). Not affiliated with RobTop Games.

@@ -72,6 +72,4 @@ bool trackingActive() {
     if (!g_settings.askOnPause && g_choice == SessionChoice::Unanswered) return true;
     return false;
 }
-
-}
 }

@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.13.0
+- **0% now happens inside the StartPos level itself.** Every Run is one session that starts at 0%: Run 1 -> StartPos 1, Run 2 -> StartPos 2, and so on, with one extra final Run to 100%. There is no second level involved any more.
+- **Removed the linked-original mode entirely:** the original level ID setting, the Profile/Open original/Back flow, level switching, the visual "repair" pass, the Discord webhook and its settings, and the auto-switch / auto-jump / keep-StartPos settings are all gone. Nothing in the mod opens, switches to or edits the original level.
+- **Single pause-menu button.** With Back and the switch controls removed, the pause menu has one `Practice+` button, right-aligned from the screen edge, so there is nothing left that can overlap.
+- **Practice+ menu rebuilt around Runs:** one row per Run with its tick, deaths, time, best fluke and a **Jump** button, plus **Prev Run** / **Next Run** / **Reset** / **Track** and per-page navigation. Tick a row to complete that Run; with auto-advance on, the next Run becomes current.
+- **New from-0% rule for attempts.** An attempt is only recorded when it really starts at 0% of the level: no active StartPos, no practice test mode, no ignore-damage, no replay, not a platformer, and the bar at 0%. Practice respawns from a StartPos are never saved as 0% runs.
+- **Flukes are measured from 0%** and survive fixing two real bugs: a fluke past the target only counted if a flag happened to be set first, and saved data reloaded with its trailing columns in the wrong order (reloaded Runs came back with 0 attempts).
+- A 100%-target Run still requires the real completion callback; bar rounding is capped at 99.9% so it cannot fake a completion.
+- Old `practice-runs-v2.txt` saves still load; their per-session rows are matched to the new one-Run-per-StartPos layout by target StartPos.
+
 ## v1.12.4
 - **Fixed the orb repair doing nothing.** GD's authored object scale is `m_startScaleX/Y`; there is no `m_baseScale` field, so the v1.12.2 guard always skipped the orb pass. Orbs whose authored scale arrived halved are now compared and restored correctly.
 - **Fixed small wave trails.** The trail's thickness is `HardStreak::m_waveSize`, which this mod never touched. It is now restored to the player-scaled default when it is zero/unset or clearly halved, and left alone when you use a custom size.

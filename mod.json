@@ -8,102 +8,42 @@
   },
   "id": "waffleworks.startpos-practice",
   "name": "StartPos Practice+",
-  "version": "v1.12.4",
+  "version": "v1.13.0",
   "developers": [
     "KaitoShin0"
   ],
-  "description": "Android64 practice by KaitoShin0: save clone checkpoint maps, track 0% to each target on the original with Jump locked, jump back to the copy with Back, and use cleaner mobile menus. v1.12.4 fixes the Android build and the pause-button overlap and the small/frozen orbs and small wave trails after a level switch. Existing clone practice, flukes and Discord recaps are preserved.",
+  "description": "Practice a saved StartPos level the way you actually want to practise it: every Run starts at 0% inside this level, and Run 1 ends at StartPos 1, Run 2 at StartPos 2, and so on, with a final Run to 100%. Jump freely between Runs from the pause menu, see deaths, time and your best fluke for each one, and keep a goal marker on the progress bar. The original level is never opened, switched to or modified. v1.13.0 removes the linked-original mode, the Discord webhook and the old auto-switch settings so 0% runs happen inside the StartPos level itself.",
   "tags": [
     "gameplay",
     "utility",
     "interface"
   ],
   "settings": {
-    "auto-switch-title": {
-      "type": "title",
-      "name": "Linked original / from-zero tracking"
-    },
-    "auto-switch-enabled": {
-      "type": "bool",
-      "name": "Enable run auto-switch",
-      "description": "Optional clone-to-original switch. Save the original ID in Practice+ -> Profile. Clone targets persist and become 0% to SP1, 0% to SP2, etc. on the original. Jump is always locked on linked originals.",
-      "default": true
-    },
-    "auto-switch-original-id": {
-      "type": "string",
-      "name": "Default original level ID",
-      "description": "Fallback for an unlinked clone. Save the link in Practice+ -> Profile to bind checkpoint metadata. Never applied to a linked original. Empty = not set.",
-      "default": ""
-    },
-    "discord-title": {
-      "type": "title",
-      "name": "Discord progress updates"
-    },
-    "discord-webhook-enabled": {
-      "type": "bool",
-      "name": "Enable Discord webhook notifications",
-      "description": "Opt in to compact mobile-friendly Discord recaps. Press \"Send recap\" in the Practice+ menu whenever you want an all-runs recap, or complete a Run to post automatically. Disabled by default.",
-      "default": false
-    },
-    "discord-webhook-url": {
-      "type": "string",
-      "name": "Discord Webhook URL",
-      "description": "Paste your incoming Discord HTTPS webhook URL. Keep it secret: Geode stores this setting locally, not encrypted. Do not share it or include it in screenshots. Empty means no messages. Changing it cancels queued deliveries.",
-      "default": ""
-    },
-    "discord-status-toasts": {
-      "type": "bool",
-      "name": "Show Discord status messages",
-      "description": "Show a short in-game message when a recap is sent, skipped or fails, so you can see what happened without opening Discord. Never shows your webhook URL.",
-      "default": true
-    },
     "general-title": {
       "type": "title",
       "name": "Practice & Runs"
     },
     "enabled": {
       "name": "Enable StartPos practice tracking",
-      "description": "Master tracking switch. On linked originals, Jump and StartPos-switch locks remain active while this mod is loaded.",
+      "description": "Master switch. Turns off tracking, the pause-menu button and the overlay.",
       "type": "bool",
       "default": true
     },
     "auto-next-run": {
-      "name": "Auto-advance to Next Run",
-      "description": "When every session in the current Run is completed, automatically advance to the next Run (skipping 1 more StartPos per session).",
+      "name": "Auto-advance to the next Run",
+      "description": "When you reach the current Run's target, move to the next Run automatically, so the next attempt starts at 0% aiming at the following StartPos.",
       "type": "bool",
       "default": true
-    },
-    "auto-jump-session": {
-      "name": "Auto-jump to next session",
-      "description": "When you complete a session, automatically teleport to the next session on your next respawn (when you die or finish).",
-      "type": "bool",
-      "default": true
-    },
-    "auto-jump-direction": {
-      "name": "Auto-jump direction",
-      "description": "Which session to teleport to after completing a session: 'backward' goes Session 10 -> 9 -> 8 (back-to-front practice), and 'forward' goes Session 5 -> 6 -> 7.",
-      "type": "string",
-      "default": "backward",
-      "one-of": [
-        "backward",
-        "forward"
-      ]
     },
     "ask-on-pause": {
       "name": "Ask when the pause menu opens",
-      "description": "If the level contains StartPos objects, show a one-time prompt asking whether to enable the practice features.",
+      "description": "If the level contains StartPos objects, show a one-time prompt asking whether to enable practice tracking for this level.",
       "type": "bool",
       "default": true
     },
     "allow-jump": {
-      "name": "Allow jumping to a StartPos",
-      "description": "Adds a Jump button to each session in the practice menu that restarts the level from that StartPos.",
-      "type": "bool",
-      "default": true
-    },
-    "keep-startpos": {
-      "name": "Keep the StartPos after dying or finishing",
-      "description": "After a Jump, keep respawning at that StartPos when you die, finish the level or restart.",
+      "name": "Allow jumping to a Run's StartPos",
+      "description": "Adds a Jump button to each Run in the Practice+ menu that restarts the level from that Run's StartPos.",
       "type": "bool",
       "default": true
     },
@@ -113,7 +53,7 @@
     },
     "show-goal": {
       "name": "Show goal indicator",
-      "description": "Marks where the current session ends on the progress bar. For Session 1 (10% - 20%) the marker sits at 20%, where StartPos 2 is.",
+      "description": "Marks where the current Run ends on the progress bar. For Run 1 the marker sits at StartPos 1's percentage.",
       "type": "bool",
       "default": true
     },
@@ -125,7 +65,7 @@
     },
     "goal-color": {
       "name": "Goal color",
-      "description": "Color of the marker and its text. The default gold is the same as the info overlay text.",
+      "description": "Color of the marker and its text. The default gold is the same as the overlay text.",
       "type": "color",
       "default": "#FFC828"
     },
@@ -135,7 +75,7 @@
     },
     "show-overlay": {
       "name": "Show overlay while playing",
-      "description": "Displays the attempt's Run and session, deaths, time and your best fluke (\"from 10% to 70%\") on the info sidebar.",
+      "description": "Displays the current Run, deaths, time and your best fluke (\"from 0% to 70%\") on the info sidebar.",
       "type": "bool",
       "default": true
     },

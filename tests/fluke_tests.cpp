@@ -27,11 +27,17 @@ int main(int argc, char** argv) {
     if (argc == 3) {
         tracker.load("local-Fluke_Span_Test", "Fluke Span Test", 0);
         tracker.setStartPoses(poses);
+        // Both saved flukes survive: the 70% one on Run 3 and the real 100%
+        // completion on Run 9, which has the longer span and therefore wins.
         auto const best = tracker.bestFluke();
         CHECK(best.has_value());
-        CHECK(best->run == 3);
-        CHECK(best->from == 0.f && best->reached == 70.f);
-        CHECK(sp::flukeSpan(best->from, best->reached) == 70.f);
+        CHECK(best->run == 9);
+        CHECK(best->from == 0.f && best->reached == 100.f);
+        CHECK(sp::flukeSpan(best->from, best->reached) == 100.f);
+
+        CHECK(tracker.selectRun(3));
+        CHECK(tracker.sessions()[0].bestFluke == 70.f);
+        CHECK(tracker.sessions()[0].flukeGoal == 30.f);
         std::cout << "PASS saved flukes keep their span (" << checks << " checks)\n";
         return 0;
     }

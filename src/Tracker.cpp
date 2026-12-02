@@ -88,14 +88,17 @@ namespace {
                                 s.legacyAttempts = legacy != 0;
                                 s.manualCheck = manual != 0;
                                 s.firstClearRecorded = clear != 0;
+                                // Trailing columns, in the order save() writes them:
+                                // <bestFluke> <flukeGoal> <endStartPos>. Older rows
+                                // have fewer, so each is read only if present.
                                 float fluke = 0.f, goal = 0.f;
-                                int endStartPos = -1;
-                                if (ss >> endStartPos) s.endStartPos = endStartPos;
                                 if (ss >> fluke >> goal) {
                                     s.bestFluke = fluke;
                                     s.flukeGoal = goal;
-                                    if (!hasFluke(s)) { s.bestFluke = 0.f; s.flukeGoal = 0.f; }
                                 }
+                                int endStartPos = -1;
+                                if (ss >> endStartPos) s.endStartPos = endStartPos;
+                                if (!hasFluke(s)) { s.bestFluke = 0.f; s.flukeGoal = 0.f; }
                             } else {
                                 s.attempts = 0;
                                 s.legacyAttempts = true;
