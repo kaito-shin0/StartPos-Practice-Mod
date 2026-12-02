@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="startpos-practice" tests="6">
+  <testcase name="tracker, Runs, targets, legacy migration"/>
+  <testcase name="tracker reload persistence"><failure message="failed"/></testcase>
+  <testcase name="from-0% flukes and 100% protection"><failure message="failed"/></testcase>
+  <testcase name="fluke reload persistence"><failure message="failed"/></testcase>
+  <testcase name="from-0% Run rule"/>
+  <testcase name="pause-menu button layout"/>
+</testsuite>

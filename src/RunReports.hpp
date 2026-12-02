@@ -1,5 +1,8 @@
 #pragma once
 
+// Pure data + formatting helpers shared by the Tracker, the menu and the
+// on-screen overlay. No Geode/Cocos dependencies, so this is unit tested.
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -9,7 +12,11 @@
 
 namespace sp {
     struct Session {
-        int startPosIndex = 0;
+        /// 0-based StartPos the session starts at, or -1 when it starts at 0%.
+        /// From v1.13 every tracked session starts at 0% of this level, so this
+        /// is always -1 for new records.
+        int startPosIndex = -1;
+        /// 0-based StartPos the session ends at, or -1 for the end of the level.
         int endStartPos = -1;
         float from = 0.f;
         float to = 100.f;
@@ -38,7 +45,7 @@ namespace sp {
         float reached = 0.f;
     };
 
-    /// How many percentage points lie between the StartPos and where the attempt got.
+    /// How many percentage points lie between the start and where the attempt got.
     /// Example: from 70% to 100% = 30%, which beats from 80% to 100% (20%).
     inline float flukeSpan(float from, float reached) {
         if (!std::isfinite(from) || !std::isfinite(reached)) return 0.f;
@@ -50,7 +57,7 @@ namespace sp {
         if (f.reached <= f.from + 0.05f || f.reached > 100.f) return false;
         // Intermediate goal: must have gone strictly past the goal.
         if (f.goal < 99.95f) return f.goal >= 0.f && f.reached > f.goal + 0.05f;
-        // Final-to-100% session (e.g. SP8 80% -> 100%): requires a real 100% completion.
+        // A run whose goal is 100%: requires a real level completion.
         return f.reached >= 99.95f;
     }
 
@@ -69,8 +76,8 @@ namespace sp {
         return buffer;
     }
 
-    /// "from 70% to 100%": the StartPos the attempt began at, and the furthest
-    /// point it reached while still alive.
+    /// "from 70% to 100%": where the attempt began, and the furthest point it
+    /// reached while still alive.
     inline std::string flukeText(float from, float reached) {
         return "from " + pctText(from) + " to " + pctText(reached);
     }
@@ -129,69 +136,7 @@ namespace sp {
         return out;
     }
 
-    enum class ReportEvent { ManualRecap, RunCompleted };
-
-    struct RunReport {
-        int number = 1;
-        RunTotals totals;
-        std::vector<FlukeRecord> flukes;
-        bool fromZero = false;   ///< played from 0% up to a StartPos (original level)
-    };
-
-    // A value snapshot: no Cocos nodes, game pointers, URL, or live Tracker references.
-    struct ProgressReport {
-        ReportEvent event = ReportEvent::ManualRecap;
-        std::string levelKey;
-        std::string levelName;
-        int levelID = 0;
-        int runNumber = 1;
-        bool completedViaChecklist = false;
-        bool fromZero = false;   ///< this level's runs start at 0% (original mode)
-        std::vector<RunReport> runs;
-
-        // Optional second source: the level linked by the saved original ID
-        // (clone -> original, or original -> clone). Only the manual recap uses it.
-        std::string linkedName;
-        int linkedID = 0;
-        bool linkedFromZero = false;
-        std::vector<RunReport> linkedRuns;
-    };
-
-    inline RunTotals sumRuns(std::vector<RunReport> const& runs) {
-        RunTotals out;
-        for (auto const& run : runs) {
-            auto const& t = run.totals;
-            out.attempts += t.attempts;
-            out.deaths += t.deaths;
-            out.seconds += t.seconds;
-            out.best = std::max(out.best, t.best);
-            out.completed += t.completed;
-            out.sessions += t.sessions;
-            out.manualChecks += t.manualChecks;
-            out.partialAttempts = out.partialAttempts || t.partialAttempts;
-            out.bestFluke = std::max(out.bestFluke, t.bestFluke);
-        }
-        return out;
-    }
-
-    inline RunTotals addTotals(RunTotals out, RunTotals const& t) {
-        out.attempts += t.attempts;
-        out.deaths += t.deaths;
-        out.seconds += t.seconds;
-        out.best = std::max(out.best, t.best);
-        out.completed += t.completed;
-        out.sessions += t.sessions;
-        out.manualChecks += t.manualChecks;
-        out.partialAttempts = out.partialAttempts || t.partialAttempts;
-        out.bestFluke = std::max(out.bestFluke, t.bestFluke);
-        return out;
-    }
-
-    inline RunTotals sumReport(ProgressReport const& report) {
-        return addTotals(sumRuns(report.runs), sumRuns(report.linkedRuns));
-    }
-
-    // Keeps one physical attempt attached to its original Run across auto-advance.
+    /// Keeps one physical attempt attached to its original Run across auto-advance.
     struct AttemptState {
         std::uint64_t epoch = 0;
         int run = 0;
@@ -218,42 +163,4 @@ namespace sp {
             return true;
         }
     };
-
-    /// Picks the next session index (0 .. sessions.size()-1) to auto-jump to
-    /// after `completedIndex` is completed.
-    /// - If `runJustAdvanced` is true (`sessions` is already the new Run's list):
-    ///   - backward (`forward == false`): starts at the last session (`count - 1`)
-    ///   - forward  (`forward == true`):  starts at the first session (`0`)
-    /// - If `runJustAdvanced` is false (still in the same Run):
-    ///   - steps in direction `step = forward ? +1 : -1` from `completedIndex`
-    ///     to find the next unchecked session (wrapping around if needed).
-    ///   - if all sessions are checked (e.g. auto-next-run is off), steps to
-    ///     `completedIndex + step` if in bounds, or returns -1.
-    inline int nextAutoJumpSession(
-        std::vector<Session> const& sessions,
-        int completedIndex,
-        bool forward,
-        bool runJustAdvanced
-    ) {
-        const int count = static_cast<int>(sessions.size());
-        if (count <= 0) return -1;
-
-        if (runJustAdvanced) {
-            return forward ? 0 : (count - 1);
-        }
-
-        const int step = forward ? 1 : -1;
-        for (int k = 1; k < count; ++k) {
-            const int candidate = ((completedIndex + k * step) % count + count) % count;
-            if (!sessions[candidate].checked) {
-                return candidate;
-            }
-        }
-
-        const int adjacent = completedIndex + step;
-        if (adjacent >= 0 && adjacent < count && adjacent != completedIndex) {
-            return adjacent;
-        }
-        return -1;
-    }
 }

@@ -1,6 +1,9 @@
+// v1.13: every Run is one from-0% session inside this level.
+// Run R ends at StartPos #R; the last Run ends at 100%.
 #include "Tracker.hpp"
 #include "TrackerStorage.hpp"
-#include "WebhookPolicy.hpp"
+#include "ZeroMode.hpp"
+
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -15,150 +18,123 @@ static int checks = 0;
 int main(int argc, char** argv) {
     CHECK(argc >= 2);
     savePath = argv[1];
-    // 8 StartPos: SP1=10%, SP2=20%, ..., SP7=70%, SP8=80%.
+    // SP1 = 10%, SP2 = 20%, ..., SP8 = 80%.
     StartPosObject objects[8];
     std::vector<sp::StartPosInfo> poses;
     for (int i = 0; i < 8; ++i) poses.push_back({i, 100.f + 100.f * i, 0.f, 10.f + 10.f * i, &objects[i]});
-    auto& t = sp::Tracker::get();
-    std::vector<sp::ProgressReport> events;
-    t.setCompletionObserver([&](sp::ProgressReport r) { events.push_back(std::move(r)); });
+    auto& tracker = sp::Tracker::get();
 
     if (argc == 3) {
-        t.load("local-Fluke_Span_Test", "Fluke Span Test", 0);
-        t.setStartPoses(poses);
-        auto recap = t.snapshot(sp::ReportEvent::ManualRecap);
-        CHECK(recap.levelID == 0);
-        CHECK(recap.runs.size() == 2);
-        auto best = t.bestFluke();
+        tracker.load("local-Fluke_Span_Test", "Fluke Span Test", 0);
+        tracker.setStartPoses(poses);
+        auto const best = tracker.bestFluke();
         CHECK(best.has_value());
-        // SP1 (10% -> 70%, 60% span) beats SP7 (70% -> 100%, 30%) and SP8 (80% -> 100%, 20%).
-        CHECK(best->startPosIndex == 0 && best->from == 10 && best->reached == 70);
-        CHECK(sp::flukeSpan(best->from, best->reached) == 60);
-        CHECK(sp::flukeText(best->from, best->reached) == "from 10% to 70%");
-        std::cout << "PASS saved span-ranked flukes (" << checks << " checks)\n";
+        CHECK(best->run == 3);
+        CHECK(best->from == 0.f && best->reached == 70.f);
+        CHECK(sp::flukeSpan(best->from, best->reached) == 70.f);
+        std::cout << "PASS saved flukes keep their span (" << checks << " checks)\n";
         return 0;
     }
 
-    // Direct ranking check: 70% -> 100% (30%) beats 80% -> 100% (20%),
-    // and 10% -> 70% (60%) beats 70% -> 100% (30%).
-    sp::FlukeRecord sp8{1, 7, -1, 80.f, 100.f, 100.f}; // 20% span
-    sp::FlukeRecord sp7{1, 6,  7, 70.f,  80.f, 100.f}; // 30% span
-    sp::FlukeRecord sp1{1, 0,  1, 10.f,  20.f,  70.f}; // 60% span
-    CHECK(sp::validFluke(sp8) && sp::validFluke(sp7) && sp::validFluke(sp1));
-    CHECK(sp::flukeSpan(80.f, 100.f) == 20.f);
-    CHECK(sp::flukeSpan(70.f, 100.f) == 30.f);
-    CHECK(sp::flukeSpan(10.f,  70.f) == 60.f);
-    CHECK(sp::betterFluke(sp7, sp8));
-    CHECK(!sp::betterFluke(sp8, sp7));
-    CHECK(sp::betterFluke(sp1, sp7));
-    CHECK(!sp::betterFluke(sp7, sp1));
+    /* ---- direct ranking: a longer span from 0% wins ---- */
+    // Target 10%, reached 70% -> a 70 point span.
+    sp::FlukeRecord zero70{1, 0, 0, 0.f, 10.f, 70.f};
+    // Target 40%, reached 55% -> a 55 point span.
+    sp::FlukeRecord zero55{5, 0, 4, 0.f, 40.f, 55.f};
+    // Target 45%, reached 50% -> a 5 point span.
+    sp::FlukeRecord zero5{2, 0, 1, 0.f, 45.f, 50.f};
+    CHECK(sp::validFluke(zero70) && sp::validFluke(zero55) && sp::validFluke(zero5));
+    CHECK(sp::flukeSpan(0.f, 70.f) == 70.f);
+    CHECK(sp::betterFluke(zero70, zero55));
+    CHECK(!sp::betterFluke(zero55, zero70));
+    CHECK(sp::betterFluke(zero55, zero5));
 
-    // Start level: Run 1 with 8 StartPos.
-    t.load("local-Fluke_Span_Test", "Fluke Span Test", 0);
-    t.setStartPoses(poses);
-    CHECK(t.runNumber() == 1 && t.sessionCount() == 8);
-    CHECK(!t.bestFluke().has_value());
+    /* ---- a 100% goal needs a real completion, not a bar rounding ---- */
+    sp::FlukeRecord final99{9, 0, -1, 0.f, 100.f, 99.9f};
+    sp::FlukeRecord final100{9, 0, -1, 0.f, 100.f, 100.f};
+    CHECK(!sp::validFluke(final99));
+    CHECK(sp::validFluke(final100));
 
-    // 1) SP8 (80% -> 100%, final session): dying at 95% is NOT a fluke.
-    sp::AttemptState a8fail;
-    CHECK(a8fail.begin(t.epoch(), 1, 7, 0));
-    t.addAttempt(7, 1);
-    t.trackAttempt(a8fail, 95.f, 3.0);
-    t.trackAttempt(a8fail, 100.f, 0.5); // Bar rounding without levelComplete -> capped at 99.9%.
-    t.finishAttempt(a8fail, 99.9f, true);
-    CHECK(!t.bestFluke().has_value());
+    /* ---- progress short of the target is not a fluke ---- */
+    sp::FlukeRecord shortOfGoal{1, 0, 0, 0.f, 10.f, 9.f};
+    CHECK(!sp::validFluke(shortOfGoal));
+    sp::FlukeRecord pastGoal{1, 0, 0, 0.f, 10.f, 14.f};
+    CHECK(sp::validFluke(pastGoal));
 
-    // 2) SP8 (80% -> 100%): real level completion -> 20% span fluke!
-    sp::AttemptState a8win;
-    CHECK(a8win.begin(t.epoch(), 1, 7, 99.9f));
-    t.addAttempt(7, 1);
-    a8win.goalReached = true;
-    a8win.finishedLevel = true;
-    t.trackAttempt(a8win, 100.f, 4.0);
-    t.completeSession(7, true, 99.9f);
-    t.finishAttempt(a8win, 100.f, false);
-    auto best = t.bestFluke();
+    /* ---- attempt tracking ---- */
+    tracker.load("local-Fluke_Span_Test", "Fluke Span Test", 0);
+    tracker.setStartPoses(poses);
+    CHECK(tracker.runNumber() == 1);
+    CHECK(tracker.maxRun() == 9);      // 8 StartPos + the 0% -> 100% Run
+    CHECK(tracker.sessions().size() == 1);
+
+    // Run 1 targets SP1 (10%): progress before the target is recorded as the
+    // best percent but is not a fluke.
+    sp::AttemptState a1;
+    CHECK(a1.begin(tracker.epoch(), 1, 0, 0));
+    tracker.addAttempt(0, 1);
+    tracker.trackAttempt(a1, 5.f, 2.0);
+    CHECK(tracker.sessions()[0].best == 5.f);
+    CHECK(!tracker.bestFluke().has_value());
+    tracker.finishAttempt(a1, 5.f, true);
+    CHECK(tracker.sessions()[0].deaths == 1);
+    CHECK(tracker.sessions()[0].endStartPos == 0);
+
+    // Same Run, passing the target and continuing: that is a fluke.
+    sp::AttemptState a1b;
+    CHECK(a1b.begin(tracker.epoch(), 1, 0, 0));
+    a1b.goalReached = true;
+    tracker.trackAttempt(a1b, 14.f, 1.0);
+    CHECK(tracker.sessions()[0].bestFluke == 14.f);
+    CHECK(tracker.sessions()[0].flukeGoal == 10.f);
+    CHECK(tracker.bestFluke()->reached == 14.f);
+
+    // Run 3 targets SP3 (30%); a longer fluke from 0% wins.
+    tracker.selectRun(3);
+    sp::AttemptState a3;
+    CHECK(a3.begin(tracker.epoch(), 3, 0, 0));
+    tracker.addAttempt(0, 3);
+    tracker.trackAttempt(a3, 70.f, 20.0);
+    tracker.finishAttempt(a3, 70.f, true);
+    CHECK(tracker.sessions()[0].best == 70.f);
+    CHECK(tracker.sessions()[0].bestFluke == 70.f);
+    CHECK(tracker.sessions()[0].flukeGoal == 30.f);   // the target it fluked past
+    auto const best = tracker.bestFluke();
     CHECK(best.has_value());
-    CHECK(best->startPosIndex == 7 && best->from == 80.f && best->reached == 100.f);
-    CHECK(sp::flukeSpan(best->from, best->reached) == 20.f);
+    CHECK(best->run == 3 && best->from == 0.f && best->reached == 70.f);
+    CHECK(sp::flukeSpan(best->from, best->reached) == 70.f);
 
-    // 3) SP7 (70% -> goal SP8 80%): fluked all the way to 100% -> 30% span!
-    // Must beat SP8's 20% span and become the new best fluke!
-    sp::AttemptState a7win;
-    CHECK(a7win.begin(t.epoch(), 1, 6, 0));
-    t.addAttempt(6, 1);
-    a7win.goalReached = true;
-    a7win.finishedLevel = true;
-    t.trackAttempt(a7win, 100.f, 6.0);
-    t.completeSession(6, true, 0);
-    t.finishAttempt(a7win, 100.f, false);
-    best = t.bestFluke();
-    CHECK(best.has_value());
-    CHECK(best->startPosIndex == 6 && best->from == 70.f && best->reached == 100.f);
-    CHECK(sp::flukeSpan(best->from, best->reached) == 30.f);
+    // Run 9 is the 0% -> 100% Run; dying at 95% must not fake a 100% completion.
+    tracker.selectRun(9);
+    sp::AttemptState a9;
+    CHECK(a9.begin(tracker.epoch(), 9, 0, 0));
+    tracker.addAttempt(0, 9);
+    tracker.trackAttempt(a9, 95.f, 30.0);
+    tracker.trackAttempt(a9, 100.f, 0.5);   // bar rounding, no levelComplete
+    tracker.finishAttempt(a9, 99.9f, true);
+    CHECK(tracker.sessions()[0].bestFluke == 0.f);   // no 100% recorded
 
-    // 4) Switch to Run 2 and fluke SP1 (10%, goal SP3 30%) to 70% alive -> 60% span!
-    // Even though 70% < 100%, 60% in between beats 30% in between!
-    CHECK(t.nextRun());
-    CHECK(t.runNumber() == 2);
-    sp::AttemptState a1fluke;
-    CHECK(a1fluke.begin(t.epoch(), 2, 0, 0));
-    t.addAttempt(0, 2);
-    a1fluke.goalReached = true;
-    t.trackAttempt(a1fluke, 70.f, 12.0);
-    t.completeSession(0, true, 0);
-    t.finishAttempt(a1fluke, 70.f, true);
-    best = t.bestFluke();
-    CHECK(best.has_value());
-    CHECK(best->run == 2 && best->startPosIndex == 0 && best->from == 10.f && best->reached == 70.f);
-    CHECK(sp::flukeSpan(best->from, best->reached) == 60.f);
+    // The real completion does record it.
+    sp::AttemptState a9b;
+    CHECK(a9b.begin(tracker.epoch(), 9, 0, 0));
+    a9b.finishedLevel = true;
+    a9b.goalReached = true;
+    tracker.trackAttempt(a9b, 100.f, 1.0);
+    CHECK(tracker.sessions()[0].bestFluke == 100.f);
 
-    // Manual recap snapshot includes BOTH Run 1 and Run 2, with flukes sorted by span.
-    auto recap = t.snapshot(sp::ReportEvent::ManualRecap);
-    CHECK(recap.runs.size() == 2);
-    CHECK(recap.runs[0].number == 1 && recap.runs[1].number == 2);
-    CHECK(recap.runs[0].flukes.size() == 2);
-    CHECK(recap.runs[0].flukes[0].from == 70.f && recap.runs[0].flukes[0].reached == 100.f);
-    CHECK(recap.runs[0].flukes[1].from == 80.f && recap.runs[0].flukes[1].reached == 100.f);
-    CHECK(recap.runs[1].flukes.size() == 1);
-    CHECK(recap.runs[1].flukes[0].from == 10.f && recap.runs[1].flukes[0].reached == 70.f);
-    CHECK(sp::sumReport(recap).bestFluke == 60.f);
+    // Manual check never fabricates a fluke.
+    tracker.selectRun(2);
+    tracker.toggleChecked(2, false);
+    CHECK(tracker.sessions()[0].bestFluke == 0.f);
 
-    // Manual checkbox never fabricates a fluke on a ->100% session.
-    t.toggleChecked(6, false); // SP7 -> 100% in Run 2
-    CHECK(t.sessions()[6].bestFluke == 0.f);
+    /* ---- a level with no flukes reports none ---- */
+    {
+        auto fresh = sp::Tracker::get();
+        fresh.load("clean", "Clean", 3);
+        fresh.setStartPoses({poses[0]});
+        CHECK(!fresh.bestFluke().has_value());
+    }
 
-    // 5) Test Auto-Jump Session logic:
-    //    - Backward (default): Session 10 -> 9 -> 8 (0-based: 9 -> 8 -> 7)
-    //    - Forward:            Session 5  -> 6 -> 7 (0-based: 4 -> 5 -> 6)
-    std::vector<sp::Session> ten(10);
-    for (int i = 0; i < 10; ++i) { ten[i].startPosIndex = i; ten[i].checked = false; }
-    // Complete Session 10 (index 9) -> backward jumps to Session 9 (index 8)
-    ten[9].checked = true;
-    CHECK(sp::nextAutoJumpSession(ten, 9, false, false) == 8);
-    // Complete Session 9 (index 8) -> backward jumps to Session 8 (index 7)
-    ten[8].checked = true;
-    CHECK(sp::nextAutoJumpSession(ten, 8, false, false) == 7);
-    // Complete Session 8 (index 7) -> backward jumps to Session 7 (index 6)
-    ten[7].checked = true;
-    CHECK(sp::nextAutoJumpSession(ten, 7, false, false) == 6);
-
-    // Forward mode: Session 5 (index 4) -> Session 6 (index 5) -> Session 7 (index 6)
-    for (auto& s : ten) s.checked = false;
-    ten[4].checked = true;
-    CHECK(sp::nextAutoJumpSession(ten, 4, true, false) == 5);
-    ten[5].checked = true;
-    CHECK(sp::nextAutoJumpSession(ten, 5, true, false) == 6);
-    ten[6].checked = true;
-    CHECK(sp::nextAutoJumpSession(ten, 6, true, false) == 7);
-
-    // When a Run just advanced to Run + 1:
-    // - backward starts at the last session (count - 1)
-    // - forward starts at the first session (0)
-    for (auto& s : ten) s.checked = false;
-    CHECK(sp::nextAutoJumpSession(ten, 0, false, true) == 9);
-    CHECK(sp::nextAutoJumpSession(ten, 9, true,  true) == 0);
-
-    t.save();
-    std::cout << "PASS span-ranked best flukes & auto-jump (10->9->8 & 5->6->7) (" << checks << " checks)\n";
+    tracker.save();
+    std::cout << "PASS from-0% flukes and 100% protection (" << checks << " checks)\n";
 }

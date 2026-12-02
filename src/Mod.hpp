@@ -8,12 +8,9 @@ namespace sp {
     /// Cached copy of the mod.json settings (kept in sync with the settings popup).
     struct Settings {
         bool        enabled          = true;   // master switch
-        bool        autoNextRun      = true;   // auto-advance when all sessions done
-        bool        autoJumpSession  = true;   // auto-jump to next session on death/respawn after completing one
-        bool        autoJumpForward  = false;  // false = backward (10->9->8), true = forward (5->6->7)
+        bool        autoNextRun      = true;   // auto-advance when a Run's target is reached
         bool        askOnPause       = true;   // one-time prompt when pausing
         bool        allowJump        = true;   // "Jump" buttons in the menu
-        bool        keepStartPos     = true;   // respawn at the chosen StartPos
         bool        showOverlay      = true;   // live overlay during practice
         float       overlayScale  = 1.f;
         std::string overlayCorner = "top-right";
@@ -22,10 +19,6 @@ namespace sp {
         std::string        goalText           = "Goal!";
         cocos2d::ccColor3B goalColor          = cocos2d::ccc3(255, 200, 40);
         bool               goalColorIsDefault = true;     // still the overlay gold?
-
-        bool               discordToasts      = true;     // short status messages for Discord recaps
-
-        bool               autoSwitchEnabled  = true;     // clone -> original level auto-switch
     };
 
     /// Default goal color: the gold of the info overlay text.
@@ -50,19 +43,10 @@ namespace sp {
 
     // ---- implemented in Hooks.cpp (they need the PlayLayer hook) ----
 
-    /// Restarts the level from the session's StartPos and keeps respawning there.
-    bool jumpToStartPos(int sessionIndex);
-    /// Session index (0..sessionCount-1) in the current Run matching m_startPosObject, or -1.
+    /// Restarts the level from the given StartPos using GD's own switcher.
+    bool jumpToStartPos(int startPosIndex);
+    /// 0-based StartPos index this Run ends at, or -1 for the 0% -> 100% Run.
     int activeStartPosIndex();
-    /// 1-based StartPos # (1..N) of m_startPosObject even if skipped in this Run, or 0.
+    /// 1-based StartPos # (1..N) of m_startPosObject, or 0.
     int rawStartPosNumber();
-    /// If the current target StartPos is skipped in the newly active Run, moves
-    /// target to the last valid StartPos of the new Run for the next respawn.
-    void syncTargetForCurrentRun();
-
-    /// Sends the all-runs recap to Discord right now (the "Send recap" button).
-    void sendRecapNow();
-
-    /// Cycles Auto-Jump mode in the Practice+ menu: Backward (10->9) -> Forward (5->6) -> Off -> Backward.
-    void cycleAutoJumpMode();
 }

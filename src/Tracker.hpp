@@ -3,7 +3,6 @@
 #include "StartPos.hpp"
 #include "RunReports.hpp"
 
-#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -11,22 +10,21 @@
 #include <vector>
 
 namespace sp {
-    /// Result of completing or checking off a session.
+    /// Result of recording the end of a Run.
     enum class AdvanceResult {
         None,
-        SessionCompleted,
-        AdvancedToNextRun,
-        AllRunsCompleted,
+        SessionCompleted,     ///< Run target reached; still the same Run
+        AdvancedToNextRun,    ///< Run complete and the next Run is now active
+        AllRunsCompleted,     ///< The final (100%) Run is complete
     };
 
-    /// "SP3->SP5" or "SP4->100%"
+    /// "0% -> SP3" or "0% -> 100%"
     std::string sessionLinkLabel(Session const& s);
 
-    /// Runs saved for `levelKey` from an earlier visit (same process or disk).
-    /// Used to combine a StartPos copy with the level linked by its original ID.
-    std::vector<RunReport> savedRunReports(std::string const& levelKey);
-
-    /// Tracks StartPos runs & sessions for one level. Persisted in the mod save folder.
+    /// Tracks the from-0% Runs of one level. Persisted in the mod save folder.
+    ///
+    /// Every Run is a single session that starts at 0% inside this level:
+    /// Run R ends at StartPos #R, and the last Run ends at 100%.
     class Tracker {
     public:
         static Tracker& get();
@@ -36,44 +34,37 @@ namespace sp {
         /// Writes all level records back to disk.
         void save();
 
-        /// Sets the detected StartPos objects and builds sessions for the active Run,
-        /// preserving any stats recorded for matching StartPos/ranges.
+        /// Sets the detected StartPos objects and rebuilds the Runs, preserving
+        /// any stats already recorded for the same target.
         void setStartPoses(std::vector<StartPosInfo> const& poses);
-        void setOriginalTargets(std::vector<StartPosInfo> const& points, int selectedRun = 1);
-        bool originalMode() const { return m_originalMode; }
         bool selectRun(int run);
-        std::vector<Session> originalOverview() const;
 
         bool                            hasStartPos() const;
-        std::size_t                     sessionCount() const;
         std::vector<Session> const&     sessions() const;
         std::vector<StartPosInfo> const& startPoses() const;
 
-        /// Session index (0..sessionCount-1) in the active Run for a StartPosObject,
-        /// or -1 if null or skipped in this Run.
-        int sessionForStartPos(StartPosObject const* pos) const;
-        /// 1-based StartPos # (1..N) of any StartPosObject in the level, or 0 if null.
+        /// Index into startPoses() of the StartPos the active Run ends at,
+        /// or -1 for the final 0% -> 100% Run, or -2 when there is nothing tracked.
+        int activeTargetIndex() const;
+        /// 1-based StartPos # of any StartPosObject in the level, or 0 if null.
         int startPosNumber(StartPosObject const* pos) const;
 
         void addAttempt(int session, int run);
         void addTime(int session, double dt, int run = 0);
         void addDeath(int session, int run = 0);
         void reportProgress(int session, float percent, int run = 0, bool goalReached = false, bool finishedLevel = false);
-        Session const* sessionAt(int run, int index) const;
         void trackAttempt(AttemptState& attempt, float percent, double dt = 0.0);
         void finishAttempt(AttemptState& attempt, float percent, bool died);
 
-        /// Marks a session completed in gameplay; auto-advances to Next Run if all done.
-        AdvanceResult completeSession(int session, bool autoAdvance, float previousBest = -1.f);
-        /// Flips a session's checkbox in the UI; auto-advances if the last one was checked.
-        AdvanceResult toggleChecked(int session, bool autoAdvance);
-
-        bool allSessionsChecked() const;
-        int  checkedCount() const;
+        /// Records the Run's target as reached; this is what completes a Run.
+        /// (The physical attempt continues, so a fluke can still be counted.)
+        AdvanceResult completeTarget(bool autoAdvance);
+        /// Flips a Run's checkbox in the UI; auto-advances if that completes it.
+        AdvanceResult toggleChecked(int run, bool autoAdvance);
 
         /// Current Run number (1-based: starts at 1, up to maxRun()).
         int  runNumber() const;
-        /// Maximum Run number (= number of StartPos objects, at least 1).
+        /// Total Runs for this level (StartPos count + the final 100% Run).
         int  maxRun() const;
         bool canNextRun() const;
         bool canPrevRun() const;
@@ -81,6 +72,9 @@ namespace sp {
         /// Manually advances to Run + 1 (or steps back to Run - 1).
         bool nextRun();
         bool prevRun();
+
+        /// All Runs recorded for this level, active Run first, then earlier ones.
+        std::map<int, std::vector<Session>> const& runs() const { return m_runs; }
 
         /// Totals for the currently active Run.
         int    totalDeaths() const;
@@ -100,16 +94,13 @@ namespace sp {
         float displayTo(Session const& s) const;
 
         /// The best fluke across every tracked Run of this level (furthest alive
-        /// beyond a goal), or nothing yet. `from` is the StartPos's bar percent.
+        /// beyond a goal), or nothing yet. `from` is where the attempt started.
         std::optional<FlukeRecord> bestFluke() const;
 
-        /// Resets this level back to Run 1 and clears all session stats.
+        /// Resets this level back to Run 1 and clears all Run stats.
         void resetStats();
 
-        ProgressReport snapshot(ReportEvent event, bool manual = false, int focusRun = 0) const;
-        void flushPendingCompletions(int run = 0);
         bool belongsTo(std::string const& key) const { return key == m_levelKey; }
-        void setCompletionObserver(std::function<void(ProgressReport)> observer);
         std::uint64_t epoch() const { return m_epoch; }
         bool hasVisitActivity() const { return m_visitActivity; }
 
@@ -117,22 +108,16 @@ namespace sp {
         Tracker() = default;
 
         void rebuildSessionsForRun(int run);
-        Session* mutableSession(int run, int index);
-        std::vector<Session> displaySessions(std::vector<Session> const& list) const;
 
         std::string                          m_levelKey;
         std::string                          m_levelName;
         int                                  m_levelID = 0;
+        int                                  m_runNumber = 1;
         std::vector<StartPosInfo>            m_poses;
         std::vector<Session>                 m_sessions;
         std::map<int, std::vector<Session>>  m_runs;
-        int                                  m_runNumber = 1;
-        std::vector<std::pair<float, float>> m_calibration;   ///< (level x, bar %)
-        std::set<int>                       m_completionEvents;
-        std::set<int>                       m_pendingCompletions;
-        std::function<void(ProgressReport)> m_completionObserver;
+        std::vector<std::pair<float, float>> m_calibration;
         std::uint64_t                        m_epoch = 0;
         bool                                 m_visitActivity = false;
-        bool                                 m_originalMode = false;
     };
 }
