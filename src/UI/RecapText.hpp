@@ -3,8 +3,8 @@
 // Pure text building for the Discord recap and the in-game overlay. No Geode
 // headers, so the wording is unit tested (tests/recap_tests.cpp).
 
-#include "RunReports.hpp"
-#include "ZeroMode.hpp"
+#include "../RunReports.hpp"
+#include "../ZeroMode.hpp"
 
 #include <algorithm>
 #include <cmath>

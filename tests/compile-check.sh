@@ -7,7 +7,7 @@ CXX=${CXX:-/usr/bin/clang++-19}
 INC=(-I "$D/ndkstub" -I "$D/nontype_functional/include" -I "$D/inc"
      -I "$D/sdk" -I "$D/sdk/Geode"
      -I "$D/sdk/Geode/cocos/include" -I "$D/sdk/Geode/cocos/extensions"
-     -I "$PROJ/src")
+     )
 # Fail loudly instead of "passing" when the toolchain or SDK is missing.
 if [ ! -d "$D/sdk/Geode" ]; then
   echo "SDK headers missing at $D/sdk - run tests/setup-sdk.sh first." >&2
