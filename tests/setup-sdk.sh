@@ -69,56 +69,19 @@ extern "C" int __android_log_print(int prio, const char* tag, const char* fmt, .
 extern "C" int __android_log_vprint(int prio, const char* tag, const char* fmt, va_list ap);
 EOF
 printf '#pragma once\nstruct AAssetManager;\nstruct AAsset;\n' > ndkstub/android/asset_manager.h
-printf '#pragma once\n#include <KHR/khrplatform.h>\n' > ndkstub/GLES2/gl2platform.h
-cat > ndkstub/KHR/khrplatform.h <<'EOF'
-#pragma once
-#include <cstdint>
-typedef int8_t   khronos_int8_t;
-typedef uint8_t  khronos_uint8_t;
-typedef int16_t  khronos_int16_t;
-typedef uint16_t khronos_uint16_t;
-typedef int32_t  khronos_int32_t;
-typedef uint32_t khronos_uint32_t;
-typedef int64_t  khronos_int64_t;
-typedef uint64_t khronos_uint64_t;
-typedef float    khronos_float_t;
-typedef long     khronos_intptr_t;
-typedef long     khronos_ssize_t;
-typedef unsigned long khronos_usize_t;
-EOF
-cat > ndkstub/GLES2/gl2.h <<'EOF'
-#pragma once
-#include <KHR/khrplatform.h>
-typedef unsigned int GLenum;
-typedef unsigned char GLboolean;
-typedef unsigned int GLbitfield;
-typedef void GLvoid;
-typedef khronos_int8_t GLbyte;
-typedef khronos_uint8_t GLubyte;
-typedef khronos_int16_t GLshort;
-typedef khronos_uint16_t GLushort;
-typedef int GLint;
-typedef unsigned int GLuint;
-typedef int GLsizei;
-typedef khronos_float_t GLfloat;
-typedef khronos_float_t GLclampf;
-typedef char GLchar;
-typedef khronos_intptr_t GLintptr;
-typedef khronos_ssize_t GLsizeiptr;
-#define GL_DEPTH24_STENCIL8_OES 0x88F0
-#define GL_WRITE_ONLY_OES 0x88B9
-#define GL_BGRA_EXT 0x80E1
-EOF
-cat > ndkstub/GLES2/gl2ext.h <<'EOF'
-#pragma once
-#include <GLES2/gl2.h>
-typedef void (*PFNGLGENVERTEXARRAYSOESPROC)(GLsizei, GLuint*);
-typedef void (*PFNGLBINDVERTEXARRAYOESPROC)(GLuint);
-typedef void (*PFNGLDELETEVERTEXARRAYSOESPROC)(GLsizei, const GLuint*);
-typedef void* (*PFNGLMAPBUFFEROESPROC)(GLenum, GLenum);
-typedef GLboolean (*PFNGLUNMAPBUFFEROESPROC)(GLenum);
-#define GL_GLEXT_PROTOTYPES 1
-EOF
+# Real Khronos GLES2 headers: cocos2d uses hundreds of GL_* constants, so a
+# hand-written stub is not enough. Downloaded once, then cached in ~/.cache.
+for f in GLES2/gl2.h GLES2/gl2ext.h GLES2/gl2platform.h; do
+  [ -s "khronos/$f" ] || { mkdir -p "khronos/$(dirname "$f")"; curl -sL --max-time 90 \
+    "https://raw.githubusercontent.com/KhronosGroup/OpenGL-Registry/main/api/$f" -o "khronos/$f"; }
+done
+[ -s khronos/KHR/khrplatform.h ] || { mkdir -p khronos/KHR; curl -sL --max-time 90 \
+  "https://raw.githubusercontent.com/KhronosGroup/EGL-Registry/main/api/KHR/khrplatform.h" \
+  -o khronos/KHR/khrplatform.h; }
+rm -rf ndkstub/GLES2 ndkstub/KHR
+mkdir -p ndkstub/GLES2 ndkstub/KHR
+cp khronos/GLES2/gl2.h khronos/GLES2/gl2ext.h khronos/GLES2/gl2platform.h ndkstub/GLES2/
+cp khronos/KHR/khrplatform.h ndkstub/KHR/
 
 # 7. Small local fix: this SDK header uses std::strcmp without including
 # <cstring>, which GCC's libstdc++ pulls in transitively but clang's does not.

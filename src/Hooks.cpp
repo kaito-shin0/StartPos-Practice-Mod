@@ -1,18 +1,19 @@
-// Hooks: PlayLayer (StartPos scanning, from-0% Run tracking, auto-completion,
-// auto-restart, goal indicator, overlay) and PauseLayer (Practice+ button and
-// the one-time "StartPos detected" prompt).
+// Hooks: PlayLayer (StartPos scanning, session tracking, auto-completion,
+// goal indicator, overlay) and PauseLayer (the Practice+ button).
 //
-// v1.13: the "linked original" mode is gone. Every Run is played from 0%
-// inside this StartPos level; nothing here ever switches levels, edits the
-// original level, or touches the level's authored objects.
+// v1.13: everything happens inside this StartPos level. A level with N StartPos
+// has N+1 Runs; Run R walks the level in steps of R StartPos and its first
+// session always starts at 0%. Nothing here opens or edits another level.
 
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 
+#include "Discord.hpp"
 #include "GoalIndicator.hpp"
 #include "Mod.hpp"
 #include "StartPos.hpp"
 #include "Tracker.hpp"
+#include "UI/PracticeLayout.hpp"
 #include "UI/PracticePopup.hpp"
 #include "ZeroMode.hpp"
 
@@ -52,8 +53,10 @@ class $modify(SPPlayLayer, PlayLayer) {
         int         rescanTicks  = 0;
         float       entryPercent = 0.f;    // percent shown right after respawn
         bool        advancedThisAttempt  = false;
-        bool        reachedGoal          = false; // passed this Run's target
+        bool        reachedGoal          = false; // passed the active session's end
         bool        completedThisAttempt = false;
+        int         pendingStartPos = -1;   // session start to apply on respawn
+        bool        hasPendingStartPos = false;
         std::string loadedLevelKey;
         float           lastPercent = 0.f;     // last percent seen while playing
         unsigned        flukeTick   = 0;
@@ -98,9 +101,7 @@ class $modify(SPPlayLayer, PlayLayer) {
         }
     }
 
-    /// True when this respawn really is a from-0% start of the level: no
-    /// StartPos, no assist, and the bar is at (or essentially at) 0%.
-    bool fromZeroEligible() {
+    sp::zero::AttemptSignals attemptSignals() {
         sp::zero::AttemptSignals signals;
         signals.spawnedAtStartPos = m_startPosObject != nullptr;
         signals.testMode     = m_isTestMode;
@@ -108,7 +109,25 @@ class $modify(SPPlayLayer, PlayLayer) {
         signals.replay       = m_useReplay;
         signals.platformer   = m_isPlatformer;
         signals.entryPercent = m_fields->entryPercent;
-        return sp::zero::eligibleFromZero(signals);
+        return signals;
+    }
+
+    /// True when this respawn began exactly where the active session begins:
+    /// at 0% for a Run's first session, or at that session's StartPos.
+    bool atSessionStart() {
+        auto const& tracker = sp::Tracker::get();
+        auto const* session = tracker.activeSessionPtr();
+        if (!session) return false;
+
+        const bool startsAtZero = session->startPosIndex < 0;
+        if (startsAtZero) return sp::zero::eligibleAttempt(this->attemptSignals(), true);
+
+        // A later session is practised from its own StartPos, which GD only
+        // applies in practice mode; require the exact object to be active.
+        auto const& poses = tracker.startPoses();
+        const int idx = session->startPosIndex;
+        if (idx < 0 || idx >= static_cast<int>(poses.size())) return false;
+        return m_startPosObject == poses[idx].object;
     }
 
     void observeAttempt() {
@@ -116,11 +135,12 @@ class $modify(SPPlayLayer, PlayLayer) {
             m_player1->m_isDead || m_isPaused || m_fields->completedThisAttempt) return;
         auto& tracker = sp::Tracker::get();
         if (tracker.sessions().empty()) return;
-        if (!this->fromZeroEligible()) return;
+        if (!this->atSessionStart()) return;
 
-        auto const& session = tracker.sessions()[0];
-        if (m_fields->attempt.begin(tracker.epoch(), tracker.runNumber(), 0, session.best))
-            tracker.addAttempt(0, tracker.runNumber());
+        const int index = tracker.activeSession() - 1;
+        auto const& session = tracker.sessions()[index];
+        if (m_fields->attempt.begin(tracker.epoch(), tracker.runNumber(), index, session.best))
+            tracker.addAttempt(index, tracker.runNumber());
     }
 
     sp::Session const* attemptSession() {
@@ -128,7 +148,9 @@ class $modify(SPPlayLayer, PlayLayer) {
         auto const& attempt = m_fields->attempt;
         if (!attempt.counted || attempt.epoch != tracker.epoch()) return nullptr;
         if (attempt.run != tracker.runNumber()) return nullptr;
-        return tracker.sessions().empty() ? nullptr : &tracker.sessions()[0];
+        if (attempt.session < 0 || attempt.session >= static_cast<int>(tracker.sessions().size()))
+            return nullptr;
+        return &tracker.sessions()[attempt.session];
     }
 
     void finishTrackedAttempt(float percent, bool died = false) {
@@ -140,40 +162,110 @@ class $modify(SPPlayLayer, PlayLayer) {
         else attempt.finish();
     }
 
-    /// Records this Run's target as reached, then auto-advances if enabled.
+    /// Records the active session as reached, then advances if enabled.
     void handleTargetReached() {
         auto& tracker = sp::Tracker::get();
         const int oldRun = tracker.runNumber();
-        const auto res = tracker.completeTarget(sp::settings().autoNextRun);
+        const int oldSession = tracker.sessionNumber();
+        const auto res = tracker.completeSession(sp::settings().autoNextRun);
         tracker.save();
         m_fields->advancedThisAttempt = true;
 
-        if (res == sp::AdvanceResult::AdvancedToNextRun) {
-            Notification::create(
-                fmt::format("Run {} done! -> Run {}/{}", oldRun, tracker.runNumber(), tracker.maxRun()),
-                NotificationIcon::Success
-            )->show();
-        } else if (res == sp::AdvanceResult::AllRunsCompleted) {
-            Notification::create(
-                fmt::format("All {} Runs done! GG!", tracker.maxRun()),
-                NotificationIcon::Success
-            )->show();
-        } else {
-            Notification::create(
-                fmt::format("Run {} target reached!", oldRun),
-                NotificationIcon::Success
-            )->show();
+        switch (res) {
+            case sp::AdvanceResult::SessionCompleted:
+                Notification::create(
+                    fmt::format("Run {} session {}/{} done!", oldRun, oldSession,
+                                tracker.sessionCount()),
+                    NotificationIcon::Success
+                )->show();
+                break;
+            case sp::AdvanceResult::AdvancedToNextRun:
+                Notification::create(
+                    fmt::format("Run {} done! -> Run {}/{}", oldRun, tracker.runNumber(),
+                                tracker.maxRun()),
+                    NotificationIcon::Success
+                )->show();
+                break;
+            case sp::AdvanceResult::AllRunsCompleted:
+                Notification::create(
+                    fmt::format("All {} Runs done! GG!", tracker.maxRun()),
+                    NotificationIcon::Success
+                )->show();
+                break;
+            default:
+                break;
         }
+
+        // Post the recap for the completed session, unless it was already sent.
+        sp::discord::sendRunRecap(m_fields->loadedLevelKey);
+
+        // Put the player at the start of the session that just became active,
+        // so the ladder continues from where the new session says it begins.
+        this->queueSessionStartMove(oldRun, res);
     }
 
-    /// Shows the goal marker on the progress bar for the active Run.
+    /// After a completed session, note that the next respawn should begin at the
+    /// start of the session that just became active. The move is deferred to the
+    /// respawn so the player can still carry on past the target for a fluke.
+    void queueSessionStartMove(int previousRun, sp::AdvanceResult res) {
+        if (res != sp::AdvanceResult::SessionCompleted &&
+            res != sp::AdvanceResult::AdvancedToNextRun) return;
+
+        auto const& tracker = sp::Tracker::get();
+        auto const* next = tracker.activeSessionPtr();
+        if (!next) return;
+
+        // Switching StartPos resets the level, so it needs practice mode, where
+        // GD applies StartPos objects at all.
+        if (!sp::settings().allowJump || !sp::settings().autoNextRun) return;
+        if (tracker.runNumber() < previousRun) return;
+
+        m_fields->pendingStartPos = next->startPosIndex;
+        m_fields->hasPendingStartPos = true;
+    }
+
+    /// Applies a queued session start on the next respawn. The new session is
+    /// only counted once the player really starts there, so nothing phantom is
+    /// ever recorded.
+    void applyPendingSessionStart() {
+        if (!m_fields->hasPendingStartPos) return;
+        m_fields->hasPendingStartPos = false;
+
+        if (!m_isPracticeMode || !m_level) return;
+        const int wanted = m_fields->pendingStartPos;
+        auto const& poses = sp::Tracker::get().startPoses();
+        if (wanted >= static_cast<int>(poses.size())) return;
+        StartPosObject* object = wanted >= 0 ? poses[wanted].object : nullptr;
+        if (wanted >= 0 && object == nullptr) return;
+
+        // Already standing where the new session begins.
+        if (object == m_startPosObject) return;
+
+        const int levelId = static_cast<int>(m_level->m_levelID);
+        geode::Loader::get()->queueInMainThread([object, levelId]() {
+            auto* layer = static_cast<SPPlayLayer*>(PlayLayer::get());
+            if (!layer || !layer->m_level) return;
+            if (static_cast<int>(layer->m_level->m_levelID) != levelId) return;
+            layer->switchToStartPos(object);
+        });
+    }
+
+    /// Restarts the level at a StartPos with the song re-synced to it, so a jump
+    /// from a late StartPos back to an early one does not play the wrong part of
+    /// the track. Shared by the menu button and the automatic ladder advance.
+    void switchToStartPos(StartPosObject* object) {
+        this->setActiveStartPosObject(object);
+        this->resetLevelFromStart();
+        this->startMusic();
+    }
+
+    /// Shows the goal marker for the active session.
     void syncGoal() {
         auto const& st = sp::settings();
         auto& tracker  = sp::Tracker::get();
 
-        sp::Session const* session = nullptr;
-        if (auto const* observed = attemptSession()) session = observed;
-        else if (!tracker.sessions().empty()) session = &tracker.sessions()[0];
+        sp::Session const* session = this->attemptSession();
+        if (!session) session = tracker.activeSessionPtr();
 
         const bool want = st.enabled && st.showGoal && sp::trackingActive() && !m_isPlatformer
                           && session;
@@ -209,10 +301,10 @@ class $modify(SPPlayLayer, PlayLayer) {
         label->setVisible(visible);
         if (!visible) return;
 
-        const int run     = tracker.runNumber();
-        const int maxRun  = tracker.maxRun();
-        const int target  = tracker.activeTargetIndex();
-        std::string text;
+        const int run        = tracker.runNumber();
+        const int maxRun     = tracker.maxRun();
+        const int sessionNo  = tracker.sessionNumber();
+        const int sessionMax = tracker.sessionCount();
 
         if (m_fields->flukeTick++ % 6 == 0) {
             auto best = tracker.bestFluke();
@@ -222,43 +314,59 @@ class $modify(SPPlayLayer, PlayLayer) {
                 : std::string("BEST FLUKE --");
         }
 
-        const auto& session = tracker.sessions().empty() ? sp::Session{} : tracker.sessions()[0];
-        const std::string goal = target >= 0
-            ? "SP" + std::to_string(target + 1) + " (" + sp::pctText(tracker.displayTo(session)) + ")"
-            : std::string("100%");
+        sp::Session const* session = this->attemptSession();
+        if (!session) session = tracker.activeSessionPtr();
 
-        if (!this->fromZeroEligible() && sp::trackingActive()) {
-            text = fmt::format(
-                "RUN {}/{}  0% -> {}\nStart from 0% to record this Run\n{}",
-                run, maxRun, goal, m_fields->flukeLine
-            );
-        } else {
-            text = fmt::format(
-                "RUN {}/{}  0% -> {}\nDEATHS {} | {}\n{}",
-                run, maxRun, goal,
-                session.deaths, sp::formatTime(session.seconds), m_fields->flukeLine
-            );
+        std::string range = "--";
+        std::string goal;
+        int deaths = 0;
+        double seconds = 0.0;
+        if (session) {
+            range = sp::pctText(tracker.displayFrom(*session)) + " -> "
+                  + sp::pctText(tracker.displayTo(*session));
+            goal = "S" + std::to_string(sessionNo) + "/" + std::to_string(sessionMax);
+            deaths = session->deaths;
+            seconds = session->seconds;
         }
 
-        if (text != m_fields->overlayText) {
-            label->setString(text.c_str());
-            m_fields->overlayText = std::move(text);
+        if (!this->atSessionStart() && sp::trackingActive()) {
+            label->setString(fmt::format(
+                "RUN {}/{}  S{}/{}\n{}\nStart where the session begins to record",
+                run, maxRun, sessionNo, sessionMax, range
+            ).c_str());
+            m_fields->overlayText.clear();
+        } else {
+            const std::string text = fmt::format(
+                "RUN {}/{}  S{}/{}  {}\nDEATHS {} | {}\n{}",
+                run, maxRun, sessionNo, sessionMax, range,
+                deaths, sp::formatTime(seconds), m_fields->flukeLine
+            );
+            if (text != m_fields->overlayText) {
+                label->setString(text.c_str());
+                m_fields->overlayText = text;
+            }
         }
 
         const auto win   = CCDirector::get()->getWinSize();
         const bool top   = settings.overlayCorner.rfind("top", 0) == 0;
         const bool right = settings.overlayCorner.find("right") != std::string::npos;
-        const float maxScale = (win.width - 20.f) / std::max(1.f, label->getContentSize().width);
-        label->setScale(std::min(0.42f * settings.overlayScale, maxScale));
-        label->setAnchorPoint({ right ? 1.f : 0.f, top ? 1.f : 0.f });
-        label->setPosition({ right ? win.width - 10.f : 10.f, top ? win.height - 10.f : 10.f });
+        const float scale = std::clamp(settings.overlayScale, 0.5f, 2.f) * 0.5f;
+        label->setScale(scale);
+
+        const CCSize size = label->getContentSize();
+        const float margin = 8.f;
+        const float x = right ? win.width - size.width * scale / 2.f - margin
+                              : size.width * scale / 2.f + margin;
+        const float y = top ? win.height - size.height * scale / 2.f - margin - 26.f
+                            : size.height * scale / 2.f + margin + 26.f;
+        label->setPosition({ x, y });
         label->setAlignment(right ? kCCTextAlignmentRight : kCCTextAlignmentLeft);
 
-        // Keep the overlay clear of the goal label under the progress bar.
-        if (top && m_fields->goal && m_fields->goal->isVisible()) {
-            const CCRect goalBox = m_fields->goal->worldBounds();
+        // Keep the overlay clear of the goal label.
+        if (m_fields->goal && m_fields->goal->isVisible()) {
             auto* parent = label->getParent();
-            if (goalBox.size.width > 0.f && parent) {
+            if (parent) {
+                const CCRect goalBox = m_fields->goal->worldBounds();
                 const CCRect box = label->boundingBox();
                 const CCPoint a  = parent->convertToWorldSpace(box.origin);
                 const CCPoint b  = parent->convertToWorldSpace({ box.getMaxX(), box.getMaxY() });
@@ -297,15 +405,18 @@ class $modify(SPPlayLayer, PlayLayer) {
                 tracker.trackAttempt(attempt, pct, dt);
             }
 
-            auto const* observed = attemptSession();
-            if (observed && !attempt.ended && !m_fields->reachedGoal && observed->endStartPos >= 0) {
+            auto const* observed = this->attemptSession();
+            if (observed && !attempt.ended && !m_fields->reachedGoal) {
                 const sp::Session s = *observed;
                 const float px = m_player1->getPositionX();
-                const bool reached = s.toX > s.fromX + 1.f ? px >= s.toX : pct >= s.to;
+                const bool reached = s.endStartPos >= 0 && s.toX > s.fromX + 1.f
+                    ? px >= s.toX
+                    : pct >= s.to;
                 if (reached) {
                     m_fields->reachedGoal = true;
                     attempt.goalReached = true;
-                    tracker.calibrate(s.toX, pct, s.to);
+                    attempt.crossedTarget = true;
+                    if (s.endStartPos >= 0) tracker.calibrate(s.toX, pct, s.to);
                     if (sp::trackingActive()) tracker.trackAttempt(attempt, pct);
                     if (m_fields->goal) m_fields->goal->celebrate();
                     if (sp::trackingActive() && !m_fields->advancedThisAttempt && attempt.counted) {
@@ -344,9 +455,9 @@ class $modify(SPPlayLayer, PlayLayer) {
 
         auto& tracker = sp::Tracker::get();
         auto& attempt = m_fields->attempt;
-        if (!attemptSession()) return;
+        auto const* session = this->attemptSession();
+        if (!session) return;
 
-        // Reaching 100% completes the final Run.
         if (!m_fields->reachedGoal) {
             m_fields->reachedGoal = true;
             if (m_fields->goal) m_fields->goal->celebrate();
@@ -354,22 +465,22 @@ class $modify(SPPlayLayer, PlayLayer) {
 
         if (!sp::trackingActive()) return;
         if (!attempt.counted || attempt.ended || attempt.epoch != tracker.epoch()) return;
+        // Only a session that ends the level is completed by finishing it.
+        if (session->endStartPos >= 0) return;
 
         attempt.finishedLevel = true;
         attempt.goalReached = true;
+        attempt.crossedTarget = true;
         tracker.trackAttempt(attempt, 100.f);
         if (!m_fields->advancedThisAttempt) this->handleTargetReached();
         this->finishTrackedAttempt(100.f);
         tracker.save();
-        // Force immediate HUD update so the new 100% fluke appears right away.
         m_fields->flukeTick = 0;
         this->syncGoal();
         this->syncOverlay();
     }
 
     // Runs on every respawn (death, level completion replay, manual restart).
-    // The mod only ever preserves/re-applies a StartPos that the player chose
-    // with GD's own switcher; it never switches StartPos on its own.
     void resetLevel() {
         if (m_fields->entered && m_fields->attempt.counted && !m_fields->attempt.ended) {
             this->finishTrackedAttempt(this->getCurrentPercent());
@@ -378,15 +489,17 @@ class $modify(SPPlayLayer, PlayLayer) {
 
         PlayLayer::resetLevel();
 
-        // Measure where this respawn actually starts. A from-0% attempt is only
-        // recorded when the player really is at the start of the level; GD's own
-        // practice StartPos respawns report their percentage here and are left
-        // untracked, so they can never be saved as a 0% run.
+        // Measure where this respawn actually starts, so a mid-level respawn can
+        // never be mistaken for the beginning of a session.
         m_fields->entryPercent = this->getCurrentPercent();
         m_fields->advancedThisAttempt  = false;
         m_fields->reachedGoal          = false;
         m_fields->completedThisAttempt = false;
         m_fields->attempt              = {};
+
+        // Continue the ladder: if a session was just completed, this respawn
+        // starts the next one from its own StartPos.
+        this->applyPendingSessionStart();
     }
 };
 
@@ -398,23 +511,34 @@ bool sp::jumpToStartPos(int index) {
     auto* layer = static_cast<SPPlayLayer*>(PlayLayer::get());
     if (!layer || !sp::settings().allowJump) return false;
 
+    // GD only applies StartPos objects in practice mode; outside it the switch
+    // would silently do nothing, so refuse and let the menu say why.
+    if (!layer->m_isPracticeMode) {
+        Notification::create("Enable practice mode to jump to a StartPos")->show();
+        return false;
+    }
+
     auto& tracker = sp::Tracker::get();
-    auto const& poses = tracker.startPoses();
-    if (index < 0 || index >= static_cast<int>(poses.size())) return false;
-    auto* object = poses[index].object;
-    if (!object) return false;
+    // index < 0 means "from 0%", i.e. no active StartPos.
+    StartPosObject* object = nullptr;
+    if (index >= 0) {
+        auto const& poses = tracker.startPoses();
+        if (index >= static_cast<int>(poses.size())) return false;
+        object = poses[index].object;
+        if (!object) return false;
+    }
 
     // Finish before switching so Jump cannot invent a fluke on the old attempt.
     layer->finishTrackedAttempt(layer->getCurrentPercent());
     tracker.save();
 
     // GD's own switch keeps the level, song and physics untouched.
-    layer->switchToStartPosObject(object);
+    layer->switchToStartPos(object);
     return true;
 }
 
-int sp::activeStartPosIndex() {
-    return sp::Tracker::get().activeTargetIndex();
+int sp::activeSessionNumber() {
+    return sp::Tracker::get().sessionNumber();
 }
 
 int sp::rawStartPosNumber() {
@@ -444,7 +568,7 @@ class $modify(SPPauseLayer, PauseLayer) {
         // ---- "Practice+" button ----
         if (m_mainLayer) {
             const auto win = CCDirector::get()->getWinSize();
-            const float buttonScale = 0.7f;
+            const float buttonScale = sp::layout::pauseButtonScale;
 
             auto* menu = CCMenu::create();
             menu->setPosition({ 0.f, 0.f });
@@ -454,32 +578,17 @@ class $modify(SPPauseLayer, PauseLayer) {
                 ButtonSprite::create("Practice+", "goldFont.fnt", "GJ_button_01.png", buttonScale),
                 this, menu_selector(SPPauseLayer::onOpenPractice)
             );
-            // Single button now: anchored to the right edge with a margin, so
-            // there is nothing left to overlap.
+            // Single button, anchored to the right edge with a margin.
             const float width = button->getContentSize().width * buttonScale;
-            button->setPosition({ win.width - 10.f - width / 2.f, 34.f });
+            button->setPosition({
+                win.width - sp::layout::pauseMargin - width / 2.f,
+                sp::layout::pauseButtonHeight,
+            });
             menu->addChild(button);
 
             m_mainLayer->addChild(menu, 20);
         }
 
-        // ---- one-time "StartPos detected" prompt ----
-        if (sp::settings().askOnPause && sp::sessionChoice() == sp::SessionChoice::Unanswered) {
-            geode::createQuickPopup(
-                "StartPos Practice",
-                fmt::format(
-                    "Detected <cg>{}</c> StartPos object(s).\n"
-                    "Track runs from <cy>0%</c> to each StartPos ({} Runs)?",
-                    tracker.startPoses().size(), tracker.maxRun()
-                ),
-                "Skip", "Enable",
-                [](FLAlertLayer*, bool enable) {
-                    sp::setSessionChoice(enable ? sp::SessionChoice::Enabled
-                                                : sp::SessionChoice::Skipped);
-                    if (enable) sp::PracticePopup::open();
-                }
-            );
-        }
     }
 
     void onOpenPractice(CCObject*) {

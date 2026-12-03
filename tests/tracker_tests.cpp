@@ -1,5 +1,5 @@
-// v1.13: every Run is one from-0% session inside this level.
-// Run R ends at StartPos #R; the last Run ends at 100%.
+// v1.13: a level with N StartPos has N+1 Runs; Run R walks the level in steps
+// of R StartPos and its first session starts at 0%.
 #include "Tracker.hpp"
 #include "TrackerStorage.hpp"
 #include "ZeroMode.hpp"
@@ -19,54 +19,80 @@ static int checks = 0;
 int main(int argc, char** argv) {
     CHECK(argc >= 2);
     savePath = argv[1];
-    // SP1 = 10%, SP2 = 50%, SP3 = 90%.
-    StartPosObject objects[3];
+    // SP1 = 10%, SP2 = 50%, SP3 = 90%, SP4 = 95%.
+    StartPosObject objects[4];
     std::vector<sp::StartPosInfo> poses;
-    for (int i = 0; i < 3; ++i) poses.push_back({i, 100.f + i * 400, 0.f, 10.f + i * 40, &objects[i]});
+    const float pcts[4] = { 10.f, 50.f, 90.f, 95.f };
+    for (int i = 0; i < 4; ++i)
+        poses.push_back({i, 100.f + i * 400, 0.f, pcts[i], &objects[i]});
+
     const bool reload = argc == 3;
 
-    // Legacy save blocks must exist before the store is first read. On a reload
-    // run the file holds what the first pass saved, so leave it alone.
     if (!reload) {
+        // A v1.12 save: Run blocks full of SP->SP sessions.
         std::ofstream(savePath)
-            << "LEVEL legacy\nCUR_RUN 4\nRUN_BLOCK 2\nSESS 1 0 50 12 3 50 0\nEND_RUN\n"
-            << "RUN_BLOCK 4\nSESS 3 90 100 42 9 100 1\nEND_RUN\nEND_LEVEL\n";
+            << "LEVEL legacy\nCUR_RUN 2\nRUN_BLOCK 1\n"
+            << "SESS -1 0 10 5 1 9 1 3 0 0 0 0 0 0 0 0\n"
+            << "SESS 0 10 50 12 2 40 0 2 0 0 0 0 0 0 0 1\n"
+            << "END_RUN\nEND_LEVEL\n";
     }
 
     auto& tracker = sp::Tracker::get();
 
     if (reload) {
         tracker.load("persist", "Persisted level", 1);
-        tracker.setStartPoses({poses[0]});
+        tracker.setStartPoses(poses);
+        CHECK(tracker.sessions().size() == 5);      // Run 1 has 5 sessions
         CHECK(tracker.sessions()[0].attempts == 2);
         CHECK(tracker.sessions()[0].deaths == 1);
         CHECK(tracker.sessions()[0].seconds == 30.0);
         CHECK(tracker.sessions()[0].checked);
         CHECK(tracker.sessions()[0].best == 45.f);
+        CHECK(tracker.sessions()[1].attempts == 1);  // second session survives too
         std::cout << "PASS reload persistence (" << checks << " checks)\n";
         return 0;
     }
 
-    /* ---- Runs and their targets ---- */
-    tracker.load("test-level", "Three starts", 123);
+    /* ---- Run 1 is the step-1 ladder ---- */
+    tracker.load("test-level", "Four starts", 123);
     tracker.setStartPoses(poses);
     CHECK(tracker.runNumber() == 1);
-    CHECK(tracker.maxRun() == 4);          // 3 StartPos + the 0% -> 100% Run
-    CHECK(tracker.sessions().size() == 1); // one session per Run
+    CHECK(tracker.sessionNumber() == 1);
+    CHECK(tracker.maxRun() == 5);                 // 4 StartPos + the full Run
+    CHECK(tracker.sessions().size() == 5);        // SP1, SP2, SP3, SP4, 100%
+    CHECK(tracker.sessionCount() == 5);
 
     auto const& first = tracker.sessions()[0];
-    CHECK(first.startPosIndex == -1);      // always starts at 0%
+    CHECK(first.startPosIndex == -1);             // starts at 0%
     CHECK(first.from == 0.f);
     CHECK(first.endStartPos == 0);
-    CHECK(first.to == 10.f);               // SP1
+    CHECK(first.to == 10.f);                      // SP1
+    CHECK(sp::sessionLinkLabel(first) == "0%->SP1");
+    CHECK(sp::sessionLinkLabel(tracker.sessions()[1]) == "SP1->SP2");
+    CHECK(sp::sessionLinkLabel(tracker.sessions()[4]) == "SP4->100%");
     CHECK(!tracker.hasVisitActivity());
 
-    CHECK(sp::zero::label(1, 3) == "Run 1 - 0% -> SP1");
-    CHECK(sp::zero::label(3, 3) == "Run 3 - 0% -> SP3");
-    CHECK(sp::zero::label(4, 3) == "Run 4 - 0% -> 100%");
-    CHECK(sp::sessionLinkLabel(first) == "0%->SP1");
+    /* ---- Run 2 is the step-2 ladder, still starting at 0% ---- */
+    CHECK(tracker.selectRun(2));
+    CHECK(tracker.sessions().size() == 3);        // SP2, SP4, 100%
+    CHECK(tracker.sessions()[0].startPosIndex == -1);
+    CHECK(tracker.sessions()[0].endStartPos == 1);
+    CHECK(tracker.sessions()[0].to == 50.f);      // SP2
+    CHECK(tracker.sessions()[1].startPosIndex == 1);
+    CHECK(tracker.sessions()[1].endStartPos == 3);
+    CHECK(tracker.sessions()[2].endStartPos == -1);
+    CHECK(tracker.sessionCount() == 3);
+
+    /* ---- Run 3 is step 3, Run 5 is the whole level ---- */
+    CHECK(tracker.selectRun(3));
+    CHECK(tracker.sessions().size() == 2);        // SP3, 100%
+    CHECK(tracker.selectRun(5));
+    CHECK(tracker.sessions().size() == 1);
+    CHECK(tracker.sessions()[0].startPosIndex == -1);
+    CHECK(tracker.sessions()[0].endStartPos == -1);
 
     /* ---- attempt lifecycle ---- */
+    CHECK(tracker.selectRun(1));
     auto epoch = tracker.epoch();
     sp::AttemptState attempt;
     CHECK(attempt.begin(epoch, 1, 0, 20));
@@ -77,7 +103,7 @@ int main(int argc, char** argv) {
     CHECK(!attempt.begin(epoch, 2, 0, 0));
     CHECK(attempt.begin(epoch + 1, 2, 0, 0));
 
-    /* ---- recording + completing a target ---- */
+    /* ---- recording + completing a session ---- */
     tracker.addAttempt(0, 1);
     tracker.addAttempt(0, 1);
     tracker.addTime(0, 30, 1);
@@ -85,86 +111,138 @@ int main(int argc, char** argv) {
     tracker.reportProgress(0, 5, 1);
     CHECK(tracker.hasVisitActivity());
     CHECK(tracker.sessions()[0].best == 5.f);
-    CHECK(tracker.completeTarget(true) == sp::AdvanceResult::AdvancedToNextRun);
+
+    // Completing session 1 of Run 1 moves to session 2, not to the next Run.
+    CHECK(tracker.completeSession(true) == sp::AdvanceResult::SessionCompleted);
+    CHECK(tracker.runNumber() == 1);
+    CHECK(tracker.sessionNumber() == 2);
+    CHECK(tracker.sessions()[0].checked);
+    CHECK(tracker.sessions()[1].attempts == 0);
+
+    // Finish sessions 2, 3 and 4 of Run 1.
+    CHECK(tracker.completeSession(true) == sp::AdvanceResult::SessionCompleted);
+    CHECK(tracker.sessionNumber() == 3);
+    CHECK(tracker.completeSession(true) == sp::AdvanceResult::SessionCompleted);
+    CHECK(tracker.sessionNumber() == 4);
+    CHECK(tracker.completeSession(true) == sp::AdvanceResult::SessionCompleted);
+    CHECK(tracker.sessionNumber() == 5);
+
+    /* ---- the last session of a Run advances to the next Run ---- */
+    CHECK(tracker.completeSession(true) == sp::AdvanceResult::AdvancedToNextRun);
     CHECK(tracker.runNumber() == 2);
-    CHECK(tracker.sessions()[0].attempts == 0);
+    CHECK(tracker.sessionNumber() == 1);
 
-    /* ---- the next Run starts at 0% and targets SP2 ---- */
-    CHECK(tracker.sessions()[0].startPosIndex == -1);
-    CHECK(tracker.sessions()[0].from == 0.f);
-    CHECK(tracker.sessions()[0].endStartPos == 1);
-    CHECK(tracker.sessions()[0].to == 50.f);
+    /* ---- totals span every session of every Run ---- */
+    CHECK(tracker.allRunsDeaths() == 1);
+    CHECK(tracker.allRunsSeconds() == 30);
 
-    tracker.addAttempt(0, 2);
-    tracker.addTime(0, 11, 2);
-    tracker.addDeath(0, 2);
-    tracker.reportProgress(0, 9, 2);
+    /* ---- a fluke is measured from the session's own start ---- */
+    tracker.selectRun(1);
+    CHECK(tracker.selectSession(1));
+    // Session 1 of Run 1 is 0% -> SP1 (10%). Reaching 40% is a fluke of 40%.
+    tracker.reportProgress(0, 40.f, 1, true);
+    CHECK(tracker.sessions()[0].bestFluke == 40.f);
+    CHECK(tracker.sessions()[0].flukeGoal == 10.f);
+    auto best = tracker.bestFluke();
+    CHECK(best.has_value());
+    CHECK(best->from == 0.f && best->reached == 40.f);
 
-    /* ---- all Runs stay visible, stats are not shared ---- */
-    CHECK(tracker.allRunsSeconds() == 41);
-    CHECK(tracker.allRunsDeaths() == 2);
-    CHECK(tracker.totalSeconds() == 11);   // active Run only
+    // Session 2 is SP1 -> SP2 (10% -> 50%). Passing 50% is a fluke from 10%.
+    CHECK(tracker.selectSession(2));
+    tracker.reportProgress(1, 70.f, 1, true);
+    CHECK(tracker.sessions()[1].bestFluke == 70.f);
+    best = tracker.bestFluke();
+    CHECK(best.has_value());
+    CHECK(best->from == 10.f && best->reached == 70.f);   // span 60 beats span 40
+    CHECK(sp::flukeSpan(best->from, best->reached) == 60.f);
 
-    /* ---- progress before the target is not a fluke ---- */
-    CHECK(tracker.sessions()[0].best == 9.f);
-    CHECK(!tracker.bestFluke().has_value());
+    /* ---- a session ending at 100% needs a real completion ---- */
+    CHECK(tracker.selectRun(5));            // 0% -> 100%
+    sp::AttemptState finalAttempt;
+    CHECK(finalAttempt.begin(tracker.epoch(), 5, 0, 0.f));
+    tracker.addAttempt(0, 5);
+    tracker.trackAttempt(finalAttempt, 95.f, 10.0);
+    tracker.trackAttempt(finalAttempt, 100.f, 0.5);    // bar rounding, not a finish
+    tracker.finishAttempt(finalAttempt, 99.9f, true);
+    CHECK(tracker.sessions()[0].bestFluke == 0.f);
 
-    /* ---- going past the target is a fluke, measured from 0% ---- */
-    tracker.reportProgress(0, 62.f, 2, true);
-    CHECK(tracker.sessions()[0].bestFluke == 62.f);
-    CHECK(tracker.sessions()[0].flukeGoal == 50.f);
-    CHECK(tracker.bestFluke().has_value());
-    CHECK(tracker.bestFluke()->run == 2);
-    CHECK(tracker.bestFluke()->from == 0.f);
-    CHECK(tracker.bestFluke()->reached == 62.f);
+    /* ---- time stops once the session target is passed ---- */
+    {
+        tracker.selectRun(1);
+        CHECK(tracker.selectSession(1));
+        const double before = tracker.sessions()[0].seconds;
+        sp::AttemptState clocked;
+        CHECK(clocked.begin(tracker.epoch(), 1, 0, 0.f));
+        for (int i = 0; i < 10; ++i) tracker.trackAttempt(clocked, 2.f, 1.0);
+        CHECK(tracker.sessions()[0].seconds == before + 10.0);
+        clocked.crossedTarget = true;
+        for (int i = 0; i < 10; ++i) tracker.trackAttempt(clocked, 80.f, 1.0);
+        CHECK(tracker.sessions()[0].seconds == before + 10.0);   // clock frozen
+        CHECK(tracker.sessions()[0].bestFluke == 80.f);          // fluke still kept
+    }
 
-    /* ---- final Run: 0% -> 100% ---- */
-    CHECK(tracker.selectRun(4));
-    CHECK(tracker.sessions()[0].endStartPos == -1);
-    CHECK(tracker.sessions()[0].to == 100.f);
-    CHECK(tracker.completeTarget(false) == sp::AdvanceResult::AllRunsCompleted);
+    /* ---- a session ending at 100% still needs a real completion ---- */
+    tracker.selectRun(5);
+    sp::AttemptState realFinish;
+    CHECK(realFinish.begin(tracker.epoch(), 5, 0, 0.f));
+    realFinish.finishedLevel = true;
+    realFinish.goalReached = true;
+    tracker.trackAttempt(realFinish, 100.f, 1.0);
+    CHECK(tracker.sessions()[0].bestFluke == 100.f);
 
-    /* ---- manual run navigation is not completion ---- */
+    /* ---- manual navigation never completes anything ---- */
     CHECK(tracker.selectRun(1));
     CHECK(tracker.nextRun() && tracker.runNumber() == 2);
     CHECK(tracker.prevRun() && tracker.runNumber() == 1);
+    CHECK(tracker.nextSession() && tracker.sessionNumber() == 2);
+    CHECK(tracker.prevSession() && tracker.sessionNumber() == 1);
+    // Sessions 1-5 of Run 1 were completed above; navigating must not add more,
+    // and Run 2 must still be untouched by simply visiting it.
+    for (int i = 0; i < 5; ++i) CHECK(tracker.sessions()[i].checked);
+    auto const* run2 = tracker.runSessions(2);
+    CHECK(run2 != nullptr);
+    for (auto const& s : *run2) CHECK(!s.checked);
 
-    /* ---- ticking a Run away from the active one does not move the Run ---- */
+    /* ---- ticking another Run's session does not move the active Run ---- */
     tracker.selectRun(1);
-    tracker.toggleChecked(3, false);   // Run 3 was never visited
-    CHECK(tracker.runNumber() == 1);
-    CHECK(!tracker.runs().contains(3) || tracker.runs().at(3)[0].checked == false);
+    tracker.toggleChecked(2, 1, false);          // Run 2 was visited earlier
+    CHECK(tracker.runNumber() == 1);             // still on Run 1
+    auto const* toggled = tracker.runSessions(2);
+    CHECK(toggled && (*toggled)[0].checked);
+    tracker.toggleChecked(2, 1, false);          // and it can be unticked
+    toggled = tracker.runSessions(2);
+    CHECK(toggled && !(*toggled)[0].checked);
 
-    /* ---- old save files stay readable and keep matching stats ---- */
+    /* ---- v1.12 saves keep their stats, matched on both endpoints ---- */
     {
-        // v1.12 stored a SP->SP chain; the loaded record lives in memory.
         tracker.load("legacy");
         tracker.setStartPoses(poses);
-        CHECK(tracker.runNumber() == 4);
-        CHECK(tracker.sessions()[0].endStartPos == -1);
-        CHECK(tracker.sessions()[0].deaths == 9);
-        CHECK(tracker.sessions()[0].seconds == 42);
-        CHECK(tracker.sessions()[0].attempts == 0);
-        CHECK(tracker.sessions()[0].legacyAttempts);
-        CHECK(tracker.sessions()[0].checked);
-
-        // Run 2 saved a SP2 -> SP3 row; the new Run 2 targets SP2 (50%). The
-        // entry point becomes 0%, and stats only carry over on a target match.
-        CHECK(tracker.selectRun(2));
+        CHECK(tracker.runNumber() == 2);
+        CHECK(tracker.selectRun(1));
+        // The saved "0% -> SP1" row matches session 1 exactly.
         CHECK(tracker.sessions()[0].startPosIndex == -1);
-        CHECK(tracker.sessions()[0].from == 0.f);
-        CHECK(tracker.sessions()[0].endStartPos == 1);
-        CHECK(tracker.sessions()[0].deaths == 0); // row ended at SP3 (90%), not SP2
+        CHECK(tracker.sessions()[0].endStartPos == 0);
+        CHECK(tracker.sessions()[0].deaths == 1);
+        CHECK(tracker.sessions()[0].seconds == 5);
+        CHECK(tracker.sessions()[0].attempts == 3);
+        CHECK(tracker.sessions()[0].checked);
+        // The saved "SP1 -> SP2" row matches session 2.
+        CHECK(tracker.sessions()[1].startPosIndex == 0);
+        CHECK(tracker.sessions()[1].endStartPos == 1);
+        CHECK(tracker.sessions()[1].deaths == 2);
+        CHECK(tracker.sessions()[1].seconds == 12);
+        CHECK(!tracker.sessions()[1].checked);
     }
 
     /* ---- reset clears every Run but keeps the StartPos ---- */
-    tracker.load("test-level", "Three starts", 123);
+    tracker.load("test-level", "Four starts", 123);
     tracker.setStartPoses(poses);
     tracker.addAttempt(0, 1);
     tracker.addDeath(0, 1);
     tracker.resetStats();
     CHECK(tracker.runNumber() == 1);
-    CHECK(tracker.sessions().size() == 1);
+    CHECK(tracker.sessionNumber() == 1);
+    CHECK(tracker.sessions().size() == 5);
     CHECK(tracker.sessions()[0].deaths == 0);
     CHECK(tracker.sessions()[0].attempts == 0);
     CHECK(tracker.hasStartPos());
@@ -174,29 +252,30 @@ int main(int argc, char** argv) {
         auto e = tracker.epoch();
         sp::AttemptState a;
         CHECK(a.begin(e, 1, 0, 0.f));
-        CHECK(!a.begin(e, 2, 0, 0.f));        // already counted
+        CHECK(!a.begin(e, 2, 0, 0.f));
         tracker.resetStats();
         CHECK(tracker.epoch() != e);
-        CHECK(a.begin(tracker.epoch(), 1, 0, 0.f)); // new epoch -> fresh attempt
+        CHECK(a.begin(tracker.epoch(), 1, 0, 0.f));
     }
 
-    /* ---- a level with no StartPos has no Runs to show ---- */
+    /* ---- a level with no StartPos has nothing to show ---- */
     tracker.load("empty", "Empty", 9);
     tracker.setStartPoses({});
-    CHECK(tracker.maxRun() == 1);
     CHECK(!tracker.hasStartPos());
+    CHECK(tracker.maxRun() == 1);
 
-    /* ---- saving and reloading keeps everything above ---- */
+    /* ---- saving and reloading keeps every session ---- */
     tracker.load("persist", "Persisted level", 1);
-    tracker.setStartPoses({poses[0]});
+    tracker.setStartPoses(poses);
     tracker.addAttempt(0, 1);
     tracker.addAttempt(0, 1);
     tracker.addTime(0, 30, 1);
     tracker.addDeath(0, 1);
     tracker.reportProgress(0, 45, 1);
-    tracker.completeTarget(false);
+    tracker.completeSession(false);
+    tracker.addAttempt(1, 1);
     tracker.save();
 
-    std::cout << "PASS tracker, Runs, targets, legacy migration (" << checks << " checks)\n";
+    std::cout << "PASS tracker, Runs, sessions (" << checks << " checks)\n";
     return 0;
 }

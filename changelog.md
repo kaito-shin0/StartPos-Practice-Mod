@@ -1,14 +1,26 @@
 # Changelog
 
 ## v1.13.0
-- **0% now happens inside the StartPos level itself.** Every Run is one session that starts at 0%: Run 1 -> StartPos 1, Run 2 -> StartPos 2, and so on, with one extra final Run to 100%. There is no second level involved any more.
-- **Removed the linked-original mode entirely:** the original level ID setting, the Profile/Open original/Back flow, level switching, the visual "repair" pass, the Discord webhook and its settings, and the auto-switch / auto-jump / keep-StartPos settings are all gone. Nothing in the mod opens, switches to or edits the original level.
-- **Single pause-menu button.** With Back and the switch controls removed, the pause menu has one `Practice+` button, right-aligned from the screen edge, so there is nothing left that can overlap.
-- **Practice+ menu rebuilt around Runs:** one row per Run with its tick, deaths, time, best fluke and a **Jump** button, plus **Prev Run** / **Next Run** / **Reset** / **Track** and per-page navigation. Tick a row to complete that Run; with auto-advance on, the next Run becomes current.
-- **New from-0% rule for attempts.** An attempt is only recorded when it really starts at 0% of the level: no active StartPos, no practice test mode, no ignore-damage, no replay, not a platformer, and the bar at 0%. Practice respawns from a StartPos are never saved as 0% runs.
-- **Flukes are measured from 0%** and survive fixing two real bugs: a fluke past the target only counted if a flag happened to be set first, and saved data reloaded with its trailing columns in the wrong order (reloaded Runs came back with 0 attempts).
-- A 100%-target Run still requires the real completion callback; bar rounding is capped at 99.9% so it cannot fake a completion.
-- Old `practice-runs-v2.txt` saves still load; their per-session rows are matched to the new one-Run-per-StartPos layout by target StartPos.
+- **The 0% ladder now happens inside the StartPos level itself.** A level with `N` StartPos objects has `N + 1` Runs, and Run R walks the level in steps of R StartPos. The first session of every Run starts at 0% and the last session of every Run ends at 100%:
+  - Run 1: `0% -> SP1`, `SP1 -> SP2`, `SP2 -> SP3`, `SP3 -> SP4`, `SP4 -> 100%`
+  - Run 2: `0% -> SP2`, `SP2 -> SP4`, `SP4 -> 100%`
+  - Run 3: `0% -> SP3`, `SP3 -> 100%`
+  - Run 4: `0% -> SP4`, `SP4 -> 100%`
+  - Run 5: `0% -> 100%`
+- **Sessions show real percentages** everywhere: the menu, the overlay and the recap all print the range (e.g. `Session 2  SP1 (10%) -> SP2 (50%)`).
+- **Auto-advance moves you to the next session.** Reaching a session's target ticks it and respawns you at the start of the following session, so the ladder continues on its own; the new session is only counted once you actually start there.
+- **Discord recaps are back.** Optional and off by default: paste your own `https://discord.com/api/webhooks/...` URL, enable recaps, and press **Recap** in the Practice+ menu or just complete a session. Only https Discord webhooks are accepted, requests are sent one at a time, and the same session is never posted twice in a visit.
+- **Removed the linked-original mode entirely:** the original level ID setting, the Profile/Open original/Back flow, level switching, the visual "repair" pass, and the auto-switch / auto-jump / keep-StartPos settings are gone. Nothing in the mod opens, switches to or edits the original level.
+- **Removed the one-time "StartPos detected" pause prompt.** Tracking follows the master switch, and the **Track** tick in the menu pauses or resumes recording for a level.
+- **Single pause-menu button**, right-aligned from the screen edge. The menu layout was rebuilt so the page arrows, row ticks, Jump buttons and the whole footer are laid out from one shared set of measurements and can never overlap on any screen size.
+- **New attempt rule per session.** A session that starts at 0% needs a respawn with no StartPos active and the bar at 0%; a later session needs its own StartPos to be the active one. Practice test mode, ignore-damage and replay are never recorded, and platformer levels are skipped.
+- A session whose target is 100% still requires the real completion callback; bar rounding is capped at 99.9% so it cannot fake a completion.
+- **Jumping re-syncs the song.** Both the Jump button and the automatic ladder advance restart the level at the chosen StartPos with the music started at that point, so jumping from a late StartPos back to an early one no longer plays the wrong part of the track. Jumping now also tells you to enable practice mode when it is off, instead of silently doing nothing.
+- **A session's clock stops once its target is passed.** Anything you play after that belongs to the next session's practice, so it no longer pads the time of the session you already cleared. The fluke is still recorded.
+- **A changed or disabled webhook drops anything still queued**, so an old recap can never be delivered after you edit the URL or turn recaps off.
+- **Fixed the "best fluke" summary reading a stale copy of the active Run**, which could show an older or missing fluke in the overlay and recap.
+- Old `practice-runs-v2.txt` saves still load; their per-session rows are matched to the new sessions by both start and end StartPos, so `0% -> SP1`, `SP1 -> SP2` and the rest keep their deaths, time and flukes.
+- Added regression tests for the ladder, the tracker, flukes, the menu layout and the recap wording, plus an SDK syntax check for every source file.
 
 ## v1.12.4
 - **Fixed the orb repair doing nothing.** GD's authored object scale is `m_startScaleX/Y`; there is no `m_baseScale` field, so the v1.12.2 guard always skipped the orb pass. Orbs whose authored scale arrived halved are now compared and restored correctly.

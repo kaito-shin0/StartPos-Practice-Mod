@@ -7,10 +7,10 @@
 namespace sp {
     /// The StartPos Practice+ menu, opened from the pause screen.
     ///
-    /// List every Run of this level: "Run 1 - 0% -> SP1", "Run 2 - 0% -> SP2",
-    /// ..., and the final "Run N - 0% -> 100%". Each row shows the Run's
-    /// deaths/best/time, a done checkbox and a Jump button, plus Prev/Next Run,
-    /// Reset and the Track switch.
+    /// The header shows the active Run and session. The list shows the sessions
+    /// of the active Run ("0% -> SP1", "SP1 -> SP2", ...), each with its deaths,
+    /// time, best fluke, a done checkbox and a Jump button. The footer switches
+    /// Run and sends the Discord recap.
     class PracticePopup : public geode::Popup {
     public:
         static PracticePopup* create();
@@ -31,9 +31,10 @@ namespace sp {
         void onTrack(cocos2d::CCObject* sender);
         void onPrevRun(cocos2d::CCObject* sender);
         void onNextRun(cocos2d::CCObject* sender);
-        void onReset(cocos2d::CCObject* sender);
         void onPrevPage(cocos2d::CCObject* sender);
         void onNextPage(cocos2d::CCObject* sender);
+        void onRecap(cocos2d::CCObject* sender);
+        void onReset(cocos2d::CCObject* sender);
         void onClose(cocos2d::CCObject* sender) override;
 
         cocos2d::CCNode* m_content = nullptr;       ///< labels + row backgrounds

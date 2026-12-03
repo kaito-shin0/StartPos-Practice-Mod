@@ -10,8 +10,11 @@
 namespace sp {
 
 std::string sessionLinkLabel(Session const& s) {
-    if (s.endStartPos >= 0) return "0%->SP" + std::to_string(s.endStartPos + 1);
-    return "0%->100%";
+    const std::string from = s.startPosIndex < 0
+        ? std::string("0%")
+        : "SP" + std::to_string(s.startPosIndex + 1);
+    if (s.endStartPos >= 0) return from + "->SP" + std::to_string(s.endStartPos + 1);
+    return from + "->100%";
 }
 
 Tracker& Tracker::get() {
@@ -27,7 +30,9 @@ Tracker& Tracker::get() {
 /*      CUR_RUN 1                                                       */
 /*      CAL <x> <bar%>                                                  */
 /*      RUN_BLOCK 1                                                     */
-/*      SESS <spIdx> <from> <to> <seconds> <deaths> <best> <checked>    */
+/*      SESS <startIdx> <from> <to> <seconds> <deaths> <best> <checked> */
+/*           <attempts> <legacy> <manual> <firstClear> <preClearBest>   */
+/*           <firstClearAttempt> <bestFluke> <flukeGoal> <endStartPos>  */
 /*      END_RUN                                                         */
 /*      END_LEVEL                                                       */
 /* ------------------------------------------------------------------ */
@@ -120,22 +125,12 @@ namespace {
         }
         return store;
     }
-
-    /// Keeps a loaded Run block compatible with the current model: exactly one
-    /// session per Run, always starting at 0%. Older saves stored a whole chain
-    /// of SP->SP sessions, so only the first (0%-ish) row would be nonsense for
-    /// the new layout. Each old Run block is collapsed to the session whose
-    /// target matches the new Run's target, keeping its stats.
-    ///
-    //  (Implemented by rebuildSessionsForRun, which matches on target.)
 }
 
 void Tracker::save() {
     if (m_levelKey.empty() || m_levelKey == "none") return;
 
-    if (!m_sessions.empty()) {
-        m_runs[m_runNumber] = m_sessions;
-    }
+    this->storeActive();
 
     auto& store = allRecords();
     auto& rec   = store[m_levelKey];
@@ -184,6 +179,7 @@ void Tracker::load(std::string const& levelKey, std::string const& name, int lev
     m_runs.clear();
     m_calibration.clear();
     m_runNumber = 1; // Default MUST always start at Run 1!
+    m_sessionNumber = 1;
 
     auto& store = allRecords();
     auto it = store.find(m_levelKey);
@@ -224,8 +220,8 @@ float Tracker::displayFrom(Session const& s) const {
 }
 
 float Tracker::displayTo(Session const& s) const {
-    if (s.startPosIndex < 0) return s.to;
-    return s.endStartPos >= 0 ? this->exactPercentAt(s.toX, s.to) : 100.f;
+    if (s.endStartPos < 0) return s.startPosIndex < 0 ? s.to : 100.f;
+    return this->exactPercentAt(s.toX, s.to);
 }
 
 std::optional<FlukeRecord> Tracker::bestFluke() const {
@@ -235,7 +231,7 @@ std::optional<FlukeRecord> Tracker::bestFluke() const {
             if (!best || betterFluke(fluke, *best)) best = fluke;
         }
     };
-    // The active Run's sessions replace the cached copy in m_runs.
+    // The active Run lives in m_sessions; m_runs may hold an older copy of it.
     for (auto const& [number, sessions] : m_runs) {
         if (number != m_runNumber && number >= 1) consider(number, sessions);
     }
@@ -247,66 +243,84 @@ std::optional<FlukeRecord> Tracker::bestFluke() const {
 /*  Run building                                                       */
 /* ------------------------------------------------------------------ */
 
+void Tracker::storeActive() {
+    if (!m_sessions.empty()) m_runs[m_runNumber] = m_sessions;
+}
+
 void Tracker::rebuildSessionsForRun(int run) {
     m_sessions.clear();
     if (m_poses.empty()) {
         m_runNumber = 1;
+        m_sessionNumber = 1;
         return;
     }
 
-    const int total = zero::runCount(static_cast<int>(m_poses.size()));
-    const int clampedRun = std::clamp(run, 1, std::max(1, total));
-    m_runNumber = clampedRun;
+    const int poses = static_cast<int>(m_poses.size());
+    const int total = std::max(1, zero::runCount(poses));
+    m_runNumber = std::clamp(run, 1, total);
+    const int count = zero::sessionCount(m_runNumber, poses);
 
-    const int target = zero::targetStartPosIndex(clampedRun, static_cast<int>(m_poses.size()));
-    if (target == -2) return;
+    // Saved rows for this Run, so stats survive a rebuild.
+    auto saved = m_runs.find(m_runNumber);
 
-    Session s;
-    s.startPosIndex = -1;              // every Run starts at 0% of this level
-    s.from          = 0.f;
-    s.fromX         = 0.f;
-    s.endStartPos   = target;
-    if (target >= 0) {
-        s.to  = m_poses[target].percent;
-        s.toX = m_poses[target].x;
-    } else {
-        s.to  = 100.f;
-        s.toX = 0.f;
-    }
+    for (int session = 1; session <= count; ++session) {
+        const int startIdx = zero::sessionStartIndex(m_runNumber, session, poses);
+        const int endIdx   = zero::sessionEndIndex(m_runNumber, session, poses);
 
-    // Restore stats if this Run's target was already recorded.
-    if (auto it = m_runs.find(clampedRun); it != m_runs.end()) {
-        for (auto const& old : it->second) {
-            // Match on the target StartPos, not the entry point: v1.12 saved
-            // SP3->SP4 style rows and the target is the stable part.
-            if (old.endStartPos != s.endStartPos) continue;
-            s.seconds = old.seconds;
-            s.deaths  = old.deaths;
-            s.best    = old.best;
-            s.checked = old.checked;
-            s.attempts = old.attempts;
-            s.legacyAttempts = old.legacyAttempts;
-            s.manualCheck = old.manualCheck;
-            s.firstClearRecorded = old.firstClearRecorded;
-            s.preClearBest = old.preClearBest;
-            s.firstClearAttempt = old.firstClearAttempt;
-            s.bestFluke = old.bestFluke;
-            s.flukeGoal = old.flukeGoal;
-            break;
+        Session s;
+        s.startPosIndex = startIdx;
+        s.endStartPos   = endIdx;
+        if (startIdx < 0) {
+            s.from  = 0.f;
+            s.fromX = 0.f;
+        } else if (startIdx < poses) {
+            s.from  = m_poses[startIdx].percent;
+            s.fromX = m_poses[startIdx].x;
         }
+        if (endIdx < 0) {
+            s.to  = 100.f;
+            s.toX = 0.f;
+        } else if (endIdx < poses) {
+            s.to  = m_poses[endIdx].percent;
+            s.toX = m_poses[endIdx].x;
+        }
+
+        // Restore stats from the same segment, matched on both endpoints: that
+        // pair is unique within a Run and keeps v1.12 SP->SP rows working.
+        if (saved != m_runs.end()) {
+            for (auto const& old : saved->second) {
+                if (old.startPosIndex != s.startPosIndex || old.endStartPos != s.endStartPos) continue;
+                s.seconds = old.seconds;
+                s.deaths  = old.deaths;
+                s.best    = old.best;
+                s.checked = old.checked;
+                s.attempts = old.attempts;
+                s.legacyAttempts = old.legacyAttempts;
+                s.manualCheck = old.manualCheck;
+                s.firstClearRecorded = old.firstClearRecorded;
+                s.preClearBest = old.preClearBest;
+                s.firstClearAttempt = old.firstClearAttempt;
+                s.bestFluke = old.bestFluke;
+                s.flukeGoal = old.flukeGoal;
+                break;
+            }
+        }
+        m_sessions.push_back(s);
     }
 
-    m_sessions.push_back(s);
+    // Keep the player on the session they were on when it still exists.
+    m_sessionNumber = std::clamp(m_sessionNumber, 1, std::max(1, count));
     m_runs[m_runNumber] = m_sessions;
 }
 
 void Tracker::setStartPoses(std::vector<StartPosInfo> const& poses) {
-    if (!m_sessions.empty()) m_runs[m_runNumber] = m_sessions;
+    this->storeActive();
 
     m_poses = poses;
     if (m_poses.empty()) {
         m_sessions.clear();
         m_runNumber = 1;
+        m_sessionNumber = 1;
         return;
     }
 
@@ -319,8 +333,16 @@ bool Tracker::selectRun(int run) {
     if (m_poses.empty()) return false;
     const int total = zero::runCount(static_cast<int>(m_poses.size()));
     if (run < 1 || run > total) return false;
-    m_runs[m_runNumber] = m_sessions;
+    this->storeActive();
+    m_sessionNumber = 1;
     this->rebuildSessionsForRun(run);
+    return true;
+}
+
+bool Tracker::selectSession(int session) {
+    const int count = this->sessionCount();
+    if (session < 1 || session > count) return false;
+    m_sessionNumber = session;
     return true;
 }
 
@@ -336,21 +358,32 @@ std::vector<StartPosInfo> const& Tracker::startPoses() const {
     return m_poses;
 }
 
-int Tracker::activeTargetIndex() const {
-    if (m_poses.empty()) return -2;
-    return zero::targetStartPosIndex(m_runNumber, static_cast<int>(m_poses.size()));
+int Tracker::activeSession() const {
+    return std::clamp(m_sessionNumber, 1, std::max(1, this->sessionCount()));
+}
+
+Session const* Tracker::activeSessionPtr() const {
+    if (m_sessions.empty()) return nullptr;
+    const int index = this->activeSession() - 1;
+    if (index < 0 || index >= static_cast<int>(m_sessions.size())) return nullptr;
+    return &m_sessions[index];
+}
+
+int Tracker::startPosIndexOf(StartPosObject const* pos) const {
+    if (!pos) return -1;
+    for (auto const& p : m_poses) {
+        if (p.object == pos) return p.index;
+    }
+    return -1;
 }
 
 int Tracker::startPosNumber(StartPosObject const* pos) const {
-    if (!pos) return 0;
-    for (auto const& p : m_poses) {
-        if (p.object == pos) return p.index + 1;
-    }
-    return 0;
+    const int index = this->startPosIndexOf(pos);
+    return index < 0 ? 0 : index + 1;
 }
 
 /* ------------------------------------------------------------------ */
-/*  recording & Run progression                                        */
+/*  recording & session progression                                    */
 /* ------------------------------------------------------------------ */
 
 namespace {
@@ -391,6 +424,7 @@ void Tracker::addDeath(int session, int run) {
 
 void Tracker::reportProgress(int session, float percent, int run, bool goalReached, bool finishedLevel) {
     if (!std::isfinite(percent)) return;
+    (void)goalReached;
     auto* list = mutableSessions(&m_sessions, m_runNumber, m_runs, run);
     if (!list || session < 0 || session >= static_cast<int>(list->size())) return;
 
@@ -399,13 +433,15 @@ void Tracker::reportProgress(int session, float percent, int run, bool goalReach
     s.best = std::max(s.best, percent);
     const float from = this->displayFrom(s);
     const float goal = this->displayTo(s);
-    // Every attempt starts at 0% of this level, so being past the target is
-    // itself proof that the target was passed (no separate flag needed).
-    const bool beyondTarget = goal < 99.95f && percent > goal + 0.05f;
-    // A 100% goal still requires a real level completion: the bar can round up.
+    const float span = flukeSpan(from, goal);
+
+    // Being past the segment's end is itself proof the target was passed, so a
+    // fluke does not depend on a separate flag being set in time.
+    const bool beyondTarget = span >= 0.05f && percent > goal + 0.05f;
+    // A segment ending at 100% still requires a real level completion: the bar
+    // can round to 100 a moment before the finish callback.
     const bool completedFinal =
         finishedLevel && goal >= 99.95f && percent >= 99.95f && from < 99.95f;
-    (void)goalReached;
     if ((beyondTarget || completedFinal) && percent > s.bestFluke) {
         s.bestFluke = percent;
         s.flukeGoal = goal;
@@ -418,7 +454,9 @@ void Tracker::trackAttempt(AttemptState& attempt, float percent, double dt) {
     // A progress bar can round to 100 before the finish callback. Reserve a
     // 100% fluke for a real level completion, not a death at the end portal.
     if (!attempt.finishedLevel && percent >= 100.f) percent = 99.9f;
-    addTime(attempt.session, dt, attempt.run);
+    // Time stops when the session's target is passed: the rest of the attempt
+    // is practice for the next session and must not pad this one's clock.
+    if (!attempt.crossedTarget) addTime(attempt.session, dt, attempt.run);
     reportProgress(attempt.session, percent, attempt.run, attempt.goalReached, attempt.finishedLevel);
 }
 
@@ -428,54 +466,71 @@ void Tracker::finishAttempt(AttemptState& attempt, float percent, bool died) {
     if (attempt.finish() && died) addDeath(attempt.session, attempt.run);
 }
 
-AdvanceResult Tracker::completeTarget(bool autoAdvance) {
+AdvanceResult Tracker::completeSession(bool autoAdvance) {
     if (m_sessions.empty()) return AdvanceResult::None;
-    auto& run = m_sessions[0];
-    run.checked = true;
+    const int index = this->activeSession() - 1;
+    if (index < 0 || index >= static_cast<int>(m_sessions.size())) return AdvanceResult::None;
+
+    m_sessions[index].checked = true;
     m_visitActivity = true;
     m_runs[m_runNumber] = m_sessions;
 
-    if (autoAdvance && this->canNextRun()) {
-        this->nextRun();
-        return AdvanceResult::AdvancedToNextRun;
+    if (autoAdvance) {
+        if (m_sessionNumber < this->sessionCount()) {
+            ++m_sessionNumber;
+            return AdvanceResult::SessionCompleted;
+        }
+        if (this->canNextRun()) {
+            this->nextRun();
+            return AdvanceResult::AdvancedToNextRun;
+        }
     }
+    if (m_sessionNumber < this->sessionCount()) return AdvanceResult::SessionCompleted;
     if (!this->canNextRun()) return AdvanceResult::AllRunsCompleted;
     return AdvanceResult::SessionCompleted;
 }
 
-AdvanceResult Tracker::toggleChecked(int run, bool autoAdvance) {
+AdvanceResult Tracker::toggleChecked(int run, int session, bool autoAdvance) {
     if (m_poses.empty()) return AdvanceResult::None;
     const int total = zero::runCount(static_cast<int>(m_poses.size()));
     if (run < 1 || run > total) return AdvanceResult::None;
+    if (session < 1 || session > zero::sessionCount(run, static_cast<int>(m_poses.size())))
+        return AdvanceResult::None;
 
     if (run == m_runNumber) {
-        if (m_sessions.empty()) return AdvanceResult::None;
-        if (!m_sessions[0].checked) return this->completeTarget(autoAdvance);
-        m_sessions[0].checked = false;
-        m_sessions[0].manualCheck = false;
+        // Ticking the session being played is the same as finishing it.
+        if (session == this->activeSession() && !m_sessions[session - 1].checked)
+            return this->completeSession(autoAdvance);
+        auto& s = m_sessions[session - 1];
+        s.checked = !s.checked;
+        s.manualCheck = s.checked;
         m_visitActivity = true;
         m_runs[m_runNumber] = m_sessions;
         return AdvanceResult::None;
     }
 
-    // Ticking another Run from the list: record it there, without moving the
-    // active Run (the player is still playing something else).
+    // Ticking another Run's row: record it there without moving the active Run.
     auto it = m_runs.find(run);
-    if (it == m_runs.end() || it->second.empty()) return AdvanceResult::None;
-    auto& s = it->second[0];
-    if (s.checked) {
-        s.checked = false;
-        s.manualCheck = false;
-    } else {
-        s.checked = true;
-        s.manualCheck = true;
-        m_visitActivity = true;
-    }
+    if (it == m_runs.end() || session > static_cast<int>(it->second.size()))
+        return AdvanceResult::None;
+    auto& s = it->second[session - 1];
+    s.checked = !s.checked;
+    s.manualCheck = s.checked;
+    if (s.checked) m_visitActivity = true;
     return AdvanceResult::None;
 }
 
 int Tracker::runNumber() const {
     return std::max(1, m_runNumber);
+}
+
+int Tracker::sessionNumber() const {
+    return std::max(1, m_sessionNumber);
+}
+
+int Tracker::sessionCount() const {
+    if (m_poses.empty()) return 1;
+    return std::max(1, zero::sessionCount(m_runNumber, static_cast<int>(m_poses.size())));
 }
 
 int Tracker::maxRun() const {
@@ -490,18 +545,46 @@ bool Tracker::canPrevRun() const {
     return m_runNumber > 1;
 }
 
+bool Tracker::canNextSession() const {
+    return m_sessionNumber < this->sessionCount();
+}
+
+bool Tracker::canPrevSession() const {
+    return m_sessionNumber > 1;
+}
+
 bool Tracker::nextRun() {
     if (!this->canNextRun()) return false;
-    m_runs[m_runNumber] = m_sessions;
+    this->storeActive();
+    m_sessionNumber = 1;
     this->rebuildSessionsForRun(m_runNumber + 1);
     return true;
 }
 
 bool Tracker::prevRun() {
     if (!this->canPrevRun()) return false;
-    m_runs[m_runNumber] = m_sessions;
+    this->storeActive();
+    m_sessionNumber = 1;
     this->rebuildSessionsForRun(m_runNumber - 1);
     return true;
+}
+
+bool Tracker::nextSession() {
+    if (!this->canNextSession()) return false;
+    ++m_sessionNumber;
+    return true;
+}
+
+bool Tracker::prevSession() {
+    if (!this->canPrevSession()) return false;
+    --m_sessionNumber;
+    return true;
+}
+
+std::vector<Session> const* Tracker::runSessions(int run) const {
+    auto it = m_runs.find(run);
+    if (it == m_runs.end() || it->second.empty()) return nullptr;
+    return &it->second;
 }
 
 int Tracker::totalDeaths() const {
@@ -517,18 +600,18 @@ double Tracker::totalSeconds() const {
 }
 
 int Tracker::allRunsDeaths() const {
-    int deaths = this->totalDeaths();
+    int deaths = 0;
     for (auto const& [r, list] : m_runs) {
-        if (r == m_runNumber) continue;
+        (void)r;
         for (auto const& s : list) deaths += s.deaths;
     }
     return deaths;
 }
 
 double Tracker::allRunsSeconds() const {
-    double time = this->totalSeconds();
+    double time = 0.0;
     for (auto const& [r, list] : m_runs) {
-        if (r == m_runNumber) continue;
+        (void)r;
         for (auto const& s : list) time += s.seconds;
     }
     return time;
@@ -539,6 +622,7 @@ void Tracker::resetStats() {
     m_sessions.clear();
     m_calibration.clear();
     m_runNumber = 1;
+    m_sessionNumber = 1;
     ++m_epoch;
     m_visitActivity = false;
     if (!m_poses.empty()) this->rebuildSessionsForRun(1);

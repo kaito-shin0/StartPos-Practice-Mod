@@ -1,5 +1,6 @@
 #include "PracticePopup.hpp"
 
+#include "../Discord.hpp"
 #include "../Mod.hpp"
 #include "../Tracker.hpp"
 #include "../ZeroMode.hpp"
@@ -83,8 +84,8 @@ bool PracticePopup::init() {
     m_content->setPosition({ 0.f, 0.f });
     m_mainLayer->addChild(m_content, 5);
 
-    // Open on the page containing the active Run.
-    m_page = (Tracker::get().runNumber() - 1) / ROWS;
+    // Open on the page containing the active session.
+    m_page = (Tracker::get().activeSession() - 1) / ROWS;
 
     this->rebuild();
     return true;
@@ -109,101 +110,101 @@ void PracticePopup::rebuild() {
 
     auto& tracker = Tracker::get();
     const int startPosCount = static_cast<int>(tracker.startPoses().size());
-    const int total     = tracker.maxRun();
-    const int count     = startPosCount > 0 ? total : 0;
-    const int pages     = std::max(1, (count + ROWS - 1) / ROWS);
-    m_page              = std::clamp(m_page, 0, pages - 1);
-    const int run       = tracker.runNumber();
-    const bool tracking = trackingActive();
+    if (startPosCount <= 0) {
+        makeLabel(m_content, "No StartPos objects in this level", "bigFont.fnt", 0.45f,
+                  { W / 2.f, H / 2.f + 10.f }, W - 60.f)->setColor({ 255, 130, 130 });
+        return;
+    }
+
+    const int run        = tracker.runNumber();
+    const int totalRuns  = tracker.maxRun();
+    const int sessionNo  = tracker.sessionNumber();
+    const int sessionMax = tracker.sessionCount();
+    const int pages      = std::max(1, (sessionMax + ROWS - 1) / ROWS);
+    m_page               = std::clamp(m_page, 0, pages - 1);
+    const bool tracking  = trackingActive();
 
     /* ---------------- header ---------------- */
     makeLabel(
         m_content,
-        fmt::format("Run {}/{}  |  {} StartPos  |  from 0%", run, total, startPosCount),
-        "bigFont.fnt", 0.42f, { W / 2.f, H - 41.f }, W - 56.f
+        fmt::format("Run {}/{}  |  step {}  |  session {}/{}",
+                    run, totalRuns, zero::runStep(run, startPosCount), sessionNo, sessionMax),
+        "bigFont.fnt", 0.42f, { W / 2.f, H - 40.f }, W - 56.f
     )->setColor({ 150, 255, 160 });
 
     makeLabel(
         m_content,
         !settings().enabled ? "Tracking is disabled in mod settings"
-            : tracking ? "Start every Run from 0% - the target is marked on the bar"
+            : tracking ? "Every session starts where its StartPos is - Run 1 starts at 0%"
                        : "Tracking OFF - tick Track below to record stats",
-        "goldFont.fnt", 0.38f, { W / 2.f, H - 56.f }, W - 56.f
+        "goldFont.fnt", 0.36f, { W / 2.f, H - 56.f }, W - 56.f
     );
 
-    /* ---------------- Run rows ---------------- */
+    /* ---------------- session rows ---------------- */
+    auto const& sessions = tracker.sessions();
     for (int row = 0; row < ROWS; ++row) {
-        const int index = m_page * ROWS + row;   // 0-based Run index
-        if (index >= count) break;
+        const int index = m_page * ROWS + row;      // 0-based session index
+        if (index >= static_cast<int>(sessions.size())) break;
 
-        const int thisRun = index + 1;
-        const int target  = zero::targetStartPosIndex(thisRun, startPosCount);
-        const bool active = thisRun == run;
+        const int sessionNoThis = index + 1;
+        const auto& s = sessions[index];
+        const bool active = sessionNoThis == sessionNo;
 
-        const float y    = LIST_TOP - (row + 1) * ROW_H;
-        const float midY = y + ROW_H / 2.f;
+        const auto band = layout::rowBand(row);
+        const float midY = layout::rowMid(row);
 
         auto* bg = CCLayerColor::create(
             active ? ccc4(40, 110, 160, 115) : ccc4(0, 0, 0, row % 2 ? 50 : 85),
-            W - 28.f, ROW_H - 3.f
+            band.w, band.h
         );
-        bg->setPosition({ 14.f, y + 1.5f });
+        bg->setPosition({ band.x, band.y });
         m_content->addChild(bg);
-
-        // Per-Run stats: every Run has exactly one session.
-        auto const& list = tracker.runs();
-        bool checked = false;
-        int deaths = 0;
-        double seconds = 0.0;
-        std::string flukeLine = "no fluke yet";
-        if (thisRun == run && !tracker.sessions().empty()) {
-            auto const& s = tracker.sessions()[0];
-            checked = s.checked;
-            deaths = s.deaths;
-            seconds = s.seconds;
-            if (hasFluke(s)) flukeLine = "fluke " + flukeText(0.f, s.bestFluke)
-                                       + " (" + pctText(flukeSpan(0.f, s.bestFluke)) + ")";
-        } else if (auto it = list.find(thisRun); it != list.end() && !it->second.empty()) {
-            auto const& s = it->second[0];
-            checked = s.checked;
-            deaths = s.deaths;
-            seconds = s.seconds;
-            if (hasFluke(s)) flukeLine = "fluke " + flukeText(0.f, s.bestFluke)
-                                       + " (" + pctText(flukeSpan(0.f, s.bestFluke)) + ")";
-        }
 
         auto* check = CCMenuItemToggler::createWithStandardSprites(
             this, menu_selector(PracticePopup::onToggle), 0.56f);
-        check->setTag(thisRun);
-        check->toggle(checked);
-        this->addItem(check, {31.f, midY});
+        check->setTag(sessionNoThis);
+        check->toggle(s.checked);
+        this->addItem(check, { layout::tickCx, midY });
+
+        const std::string range = pctText(tracker.displayFrom(s)) + " -> "
+                                + pctText(tracker.displayTo(s));
 
         makeLabel(
             m_content,
-            zero::label(thisRun, startPosCount) + (active ? "   [current]" : ""),
-            "bigFont.fnt", 0.37f, { 49.f, midY + 6.5f }, W - 49.f - 88.f, { 0.f, 0.5f }
-        )->setColor(checked ? ccc3(120, 255, 140) : ccc3(255, 226, 122));
+            fmt::format("Session {}  {}", sessionNoThis, range) + (active ? "   [current]" : ""),
+            "bigFont.fnt", 0.37f, { layout::textLeft, midY + 6.5f },
+            layout::rowTextWidth, { 0.f, 0.5f }
+        )->setColor(s.checked ? ccc3(120, 255, 140) : ccc3(255, 226, 122));
 
+        std::string stats = fmt::format("{} deaths   {}", s.deaths, formatTime(s.seconds));
+        if (hasFluke(s)) {
+            stats = fmt::format("{} deaths   fluke {} ({})   {}",
+                                s.deaths, flukeText(s.from, s.bestFluke),
+                                pctText(flukeSpan(s.from, s.bestFluke)), formatTime(s.seconds));
+        }
         makeLabel(
-            m_content,
-            fmt::format("{} deaths   {}   {}", deaths, flukeLine, formatTime(seconds)),
-            "bigFont.fnt", 0.29f, { 49.f, midY - 7.5f }, W - 49.f - 88.f, { 0.f, 0.5f }
+            m_content, stats, "bigFont.fnt", 0.28f,
+            { layout::textLeft, midY - 7.5f }, layout::rowTextWidth, { 0.f, 0.5f }
         )->setColor({ 200, 208, 240 });
 
-        // Jump uses GD's own StartPos switch, so the target must exist.
-        if (target >= 0 && settings().allowJump) {
+        // Jump needs the session's own StartPos; the 0% sessions have none.
+        if (settings().allowJump && s.startPosIndex >= 0) {
             auto* jump = makeButton(
-                "Jump", "GJ_button_01.png", 0.6f, 66.f, 24.f,
+                "Jump", "GJ_button_01.png", 0.6f,
+                layout::jumpW, layout::jumpMaxH,
                 this, menu_selector(PracticePopup::onJump)
             );
-            jump->setTag(target);
-            this->addItem(jump, { W - 47.f, midY });
+            jump->setTag(s.startPosIndex);
+            this->addItem(jump, { layout::jumpCx, midY });
+        } else if (settings().allowJump) {
+            auto* fromZero = makeButton(
+                "0%", "GJ_button_05.png", 0.6f,
+                layout::jumpW, layout::jumpMaxH,
+                this, menu_selector(PracticePopup::onJump)
+            );
+            fromZero->setTag(-1);                 // -1 = restart at the level start
+            this->addItem(fromZero, { layout::jumpCx, midY });
         }
-    }
-
-    if (count == 0) {
-        makeLabel(m_content, "No StartPos objects in this level", "bigFont.fnt", 0.45f,
-                  { W / 2.f, H / 2.f + 10.f }, W - 60.f)->setColor({ 255, 130, 130 });
     }
 
     /* ---------------- footer: page switcher ---------------- */
@@ -212,7 +213,7 @@ void PracticePopup::rebuild() {
         prevSpr->setScale(0.42f);
         this->addItem(
             CCMenuItemSpriteExtra::create(prevSpr, this, menu_selector(PracticePopup::onPrevPage)),
-            { W / 2.f - 62.f, layout::pageY }
+            { layout::pagePrev.cx, layout::pagePrev.cy }
         );
 
         auto* nextSpr = CCSprite::createWithSpriteFrameName("GJ_arrow_01_001.png");
@@ -220,57 +221,67 @@ void PracticePopup::rebuild() {
         nextSpr->setFlipX(true);
         this->addItem(
             CCMenuItemSpriteExtra::create(nextSpr, this, menu_selector(PracticePopup::onNextPage)),
-            { W / 2.f + 62.f, layout::pageY }
+            { layout::pageNext.cx, layout::pageNext.cy }
         );
 
         makeLabel(m_content, fmt::format("Page {}/{}", m_page + 1, pages), "bigFont.fnt",
-                  0.36f, { W / 2.f, layout::pageY }, 72.f);
+                  0.36f, { layout::pageLabel.cx, layout::pageLabel.cy }, layout::pageLabel.w);
     }
 
     /* ---------------- footer: overall totals ---------------- */
     int done = 0;
     for (auto const& [r, list] : tracker.runs()) {
-        if (!list.empty() && list[0].checked) ++done;
+        (void)r;
+        for (auto const& s : list) done += s.checked ? 1 : 0;
     }
     makeLabel(
         m_content,
         fmt::format(
-            "{} / {} Runs done   |   {} deaths, {}",
-            done, total, tracker.allRunsDeaths(), formatTime(tracker.allRunsSeconds())
+            "{} done   |   {} deaths, {}",
+            done, tracker.allRunsDeaths(), formatTime(tracker.allRunsSeconds())
         ),
         "bigFont.fnt", 0.33f, { W / 2.f, layout::totalsY }, W - 40.f
     )->setColor({ 255, 226, 122 });
 
-    /* ---------------- footer: Track | Prev Run | Next Run | Reset ---------------- */
+    /* ---------------- footer: Track | Prev Run | Next Run | Recap | Reset ------- */
     auto* track = CCMenuItemToggler::createWithStandardSprites(
         this, menu_selector(PracticePopup::onTrack), 0.48f
     );
     track->toggle(tracking);
-    this->addItem(track, { 26.f, layout::bottomY });
-    makeLabel(m_content, "Track", "bigFont.fnt", 0.33f, { 40.f, layout::bottomY }, 48.f, { 0.f, 0.5f });
+    this->addItem(track, { layout::trackTick.cx, layout::trackTick.cy });
+    makeLabel(m_content, "Track", "bigFont.fnt", 0.33f,
+              { layout::trackLabel.cx - layout::trackLabel.w / 2.f, layout::trackLabel.cy },
+              layout::trackLabel.w, { 0.f, 0.5f });
 
+    auto const tracked = tracker.canPrevRun();
     auto* prevRunBtn = makeButton(
-        "Prev Run", "GJ_button_04.png", 0.52f, 80.f, 22.f,
+        "Prev Run", "GJ_button_04.png", 0.52f, layout::prevRun.w, layout::prevRun.h,
         this, menu_selector(PracticePopup::onPrevRun)
     );
-    if (!tracker.canPrevRun()) prevRunBtn->setOpacity(110);
-    this->addItem(prevRunBtn, { 140.f, layout::bottomY });
+    if (!tracked) prevRunBtn->setOpacity(110);
+    this->addItem(prevRunBtn, { layout::prevRun.cx, layout::prevRun.cy });
 
     const bool hasNext = tracker.canNextRun();
     auto* nextRunBtn = makeButton(
         hasNext ? "Next Run" : "Final Run",
         hasNext ? "GJ_button_01.png" : "GJ_button_04.png",
-        0.55f, 94.f, 23.f,
+        0.55f, layout::nextRun.w, layout::nextRun.h,
         this, menu_selector(PracticePopup::onNextRun)
     );
     if (!hasNext) nextRunBtn->setOpacity(130);
-    this->addItem(nextRunBtn, { 253.f, layout::bottomY });
+    this->addItem(nextRunBtn, { layout::nextRun.cx, layout::nextRun.cy });
+
+    auto* recapBtn = makeButton(
+        "Recap", "GJ_button_02.png", 0.52f, layout::recap.w, layout::recap.h,
+        this, menu_selector(PracticePopup::onRecap)
+    );
+    this->addItem(recapBtn, { layout::recap.cx, layout::recap.cy });
 
     auto* resetBtn = makeButton(
-        "Reset", "GJ_button_06.png", 0.52f, 76.f, 22.f,
+        "Reset", "GJ_button_06.png", 0.52f, layout::reset.w, layout::reset.h,
         this, menu_selector(PracticePopup::onReset)
     );
-    this->addItem(resetBtn, { 374.f, layout::bottomY });
+    this->addItem(resetBtn, { layout::reset.cx, layout::reset.cy });
 }
 
 /* ------------------------------------------------------------------ */
@@ -278,24 +289,39 @@ void PracticePopup::rebuild() {
 /* ------------------------------------------------------------------ */
 
 void PracticePopup::onToggle(CCObject* sender) {
-    const int thisRun = static_cast<CCNode*>(sender)->getTag();
+    const int session = static_cast<CCNode*>(sender)->getTag();
     auto& tracker = Tracker::get();
 
     const int prevRun = tracker.runNumber();
-    const auto res = tracker.toggleChecked(thisRun, settings().autoNextRun);
+    const int prevSession = tracker.sessionNumber();
+    const auto res = tracker.toggleChecked(tracker.runNumber(), session, settings().autoNextRun);
     tracker.save();
 
-    if (res == AdvanceResult::AdvancedToNextRun) {
-        m_page = 0;
-        Notification::create(
-            fmt::format("Run {} complete! -> Run {}", prevRun, tracker.runNumber()),
-            NotificationIcon::Success
-        )->show();
-    } else if (res == AdvanceResult::AllRunsCompleted) {
-        Notification::create(
-            fmt::format("All {} Runs complete! GG!", tracker.maxRun()),
-            NotificationIcon::Success
-        )->show();
+    switch (res) {
+        case AdvanceResult::SessionCompleted:
+            if (tracker.runNumber() != prevRun || tracker.sessionNumber() != prevSession) {
+                Notification::create(
+                    fmt::format("Session {} done! -> {}/{}", prevSession,
+                                tracker.sessionNumber(), tracker.sessionCount()),
+                    NotificationIcon::Success
+                )->show();
+            }
+            break;
+        case AdvanceResult::AdvancedToNextRun:
+            m_page = 0;
+            Notification::create(
+                fmt::format("Run {} complete! -> Run {}", prevRun, tracker.runNumber()),
+                NotificationIcon::Success
+            )->show();
+            break;
+        case AdvanceResult::AllRunsCompleted:
+            Notification::create(
+                fmt::format("All {} Runs complete! GG!", tracker.maxRun()),
+                NotificationIcon::Success
+            )->show();
+            break;
+        default:
+            break;
     }
 
     this->queueRebuild();
@@ -311,7 +337,11 @@ void PracticePopup::onJump(CCObject* sender) {
     if (jumpToStartPos(index)) {
         this->onClose(nullptr);
     } else {
-        Notification::create("Could not jump to that StartPos")->show();
+        if (!PlayLayer::get() || !PlayLayer::get()->m_isPracticeMode) {
+            Notification::create("Enable practice mode to jump to a StartPos")->show();
+        } else {
+            Notification::create("Could not jump to that StartPos")->show();
+        }
     }
 }
 
@@ -322,9 +352,10 @@ void PracticePopup::onPrevRun(CCObject*) {
         return;
     }
     tracker.save();
-    m_page = std::max(0, (tracker.runNumber() - 1) / ROWS);
+    m_page = 0;
     Notification::create(
-        fmt::format("Run {} / {}", tracker.runNumber(), tracker.maxRun()),
+        fmt::format("Run {} / {} - {}", tracker.runNumber(), tracker.maxRun(),
+                    zero::label(tracker.runNumber(), static_cast<int>(tracker.startPoses().size()))),
         NotificationIcon::Info
     )->show();
     this->queueRebuild();
@@ -339,13 +370,23 @@ void PracticePopup::onNextRun(CCObject*) {
         return;
     }
     tracker.save();
-    m_page = std::max(0, (tracker.runNumber() - 1) / ROWS);
+    m_page = 0;
     Notification::create(
         fmt::format("Run {} / {} - {}", tracker.runNumber(), tracker.maxRun(),
-                    tracker.activeTargetIndex() >= 0 ? "from 0% to its StartPos" : "from 0% to 100%"),
+                    zero::label(tracker.runNumber(), static_cast<int>(tracker.startPoses().size()))),
         NotificationIcon::Success
     )->show();
     this->queueRebuild();
+}
+
+void PracticePopup::onRecap(CCObject*) {
+    if (!settings().discordEnabled) {
+        Notification::create("Enable Discord recaps in mod settings first")->show();
+        return;
+    }
+    if (discord::sendRunRecap(Tracker::get().levelKey(), true)) {
+        Notification::create("Discord recap queued")->show();
+    }
 }
 
 void PracticePopup::onReset(CCObject*) {

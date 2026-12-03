@@ -8,6 +8,16 @@ INC=(-I "$D/ndkstub" -I "$D/nontype_functional/include" -I "$D/inc"
      -I "$D/sdk" -I "$D/sdk/Geode"
      -I "$D/sdk/Geode/cocos/include" -I "$D/sdk/Geode/cocos/extensions"
      -I "$PROJ/src")
+# Fail loudly instead of "passing" when the toolchain or SDK is missing.
+if [ ! -d "$D/sdk/Geode" ]; then
+  echo "SDK headers missing at $D/sdk - run tests/setup-sdk.sh first." >&2
+  exit 2
+fi
+if [ ! -x "$CXX" ]; then
+  echo "Compiler $CXX not found - install clang-19 or set CXX." >&2
+  exit 2
+fi
+
 FILES=("$@")
 if [ ${#FILES[@]} -eq 0 ]; then
   FILES=("$PROJ"/src/*.cpp "$PROJ"/src/UI/*.cpp)

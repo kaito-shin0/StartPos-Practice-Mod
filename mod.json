@@ -12,7 +12,7 @@
   "developers": [
     "KaitoShin0"
   ],
-  "description": "Practice a saved StartPos level the way you actually want to practise it: every Run starts at 0% inside this level, and Run 1 ends at StartPos 1, Run 2 at StartPos 2, and so on, with a final Run to 100%. Jump freely between Runs from the pause menu, see deaths, time and your best fluke for each one, and keep a goal marker on the progress bar. The original level is never opened, switched to or modified. v1.13.0 removes the linked-original mode, the Discord webhook and the old auto-switch settings so 0% runs happen inside the StartPos level itself.",
+  "description": "Practice a saved StartPos level the way you actually want to practise it. Every Run starts at 0% inside this level: a level with N StartPos objects gets N+1 Runs, Run 1 goes 0% -> StartPos 1 -> StartPos 2 -> ... -> 100%, Run 2 goes 0% -> StartPos 2 -> StartPos 4 -> ... -> 100%, Run 3 goes 0% -> StartPos 3 -> StartPos 6 -> ... , and the final Run is one pass from 0% to 100%. The pause-menu menu lists every session of the current Run with its percentages, deaths, time and best fluke, and can jump you to the session's own StartPos. Discord recaps are back and optional. The original level is never opened, switched to or modified.",
   "tags": [
     "gameplay",
     "utility",
@@ -32,12 +32,6 @@
     "auto-next-run": {
       "name": "Auto-advance to the next Run",
       "description": "When you reach the current Run's target, move to the next Run automatically, so the next attempt starts at 0% aiming at the following StartPos.",
-      "type": "bool",
-      "default": true
-    },
-    "ask-on-pause": {
-      "name": "Ask when the pause menu opens",
-      "description": "If the level contains StartPos objects, show a one-time prompt asking whether to enable practice tracking for this level.",
       "type": "bool",
       "default": true
     },
@@ -103,6 +97,28 @@
         "arrows": true,
         "input": true
       }
+    },
+    "discord-title": {
+      "type": "title",
+      "name": "Discord recaps"
+    },
+    "discord-enabled": {
+      "name": "Send Discord recaps",
+      "description": "Posts a summary of a finished Run to your own Discord webhook: sessions done, deaths, time and your best fluke.",
+      "type": "bool",
+      "default": false
+    },
+    "discord-url": {
+      "name": "Discord webhook URL",
+      "description": "Paste a webhook URL from your Discord server (https://discord.com/api/webhooks/...). Only a https Discord webhook is accepted.",
+      "type": "string",
+      "default": ""
+    },
+    "discord-toasts": {
+      "name": "Show Discord status toasts",
+      "description": "Show a small notification when a recap is sent or when the webhook is misconfigured.",
+      "type": "bool",
+      "default": true
     }
   }
 }

@@ -27,7 +27,7 @@ TESTS=()
 FAILED=0
 
 compile "$ROOT/tests/tracker_tests.cpp" "$ROOT/src/Tracker.cpp"
-run "tracker, Runs, targets, legacy migration" "$BUILD/bin" "$BUILD/runs.txt"
+run "tracker, Runs, sessions, legacy migration" "$BUILD/bin" "$BUILD/runs.txt"
 
 compile "$ROOT/tests/tracker_tests.cpp" "$ROOT/src/Tracker.cpp"
 run "tracker reload persistence" "$BUILD/bin" "$BUILD/runs.txt" --reload
@@ -39,10 +39,13 @@ compile "$ROOT/tests/fluke_tests.cpp" "$ROOT/src/Tracker.cpp"
 run "fluke reload persistence" "$BUILD/bin" "$BUILD/flukes.txt" --reload
 
 compile "$ROOT/tests/zero_tests.cpp"
-run "from-0% Run rule" "$BUILD/bin"
+run "from-0% session ladder" "$BUILD/bin"
 
 compile "$ROOT/tests/layout_tests.cpp"
-run "pause-menu button layout" "$BUILD/bin"
+run "menu layout, no overlaps" "$BUILD/bin"
+
+compile "$ROOT/tests/recap_tests.cpp"
+run "Discord recap wording" "$BUILD/bin"
 
 mkdir -p "$ROOT/test-results"
 {

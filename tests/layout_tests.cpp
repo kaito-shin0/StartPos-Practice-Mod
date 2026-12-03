@@ -1,6 +1,6 @@
-// Menu layout: the popup controls must never overlap, and the pause button
-// must stay inside the screen on any aspect ratio. Pure arithmetic, so it runs
-// without the SDK.
+// Menu layout: the popup controls must never overlap each other or the session
+// rows, and the pause button must stay inside the screen on any aspect ratio.
+// Pure arithmetic, so it runs without the SDK.
 #include "UI/PracticeLayout.hpp"
 
 #include <cstdlib>
@@ -34,10 +34,63 @@ int main() {
         CHECK(controls[i].w > 0.f && controls[i].h > 0.f);
     }
 
-    /* ---- rows fit between the header and the footer ---- */
-    const float listBottom = listTop - rows * rowHeight;
-    CHECK(listBottom > pageY + 12.f);
+    /* ---- the page switcher sits on its own row, between the totals and the
+            first session row ---- */
+    {
+        const Rect prev = rect(pagePrev), next = rect(pageNext), label = rect(pageLabel);
+        CHECK(prev.x + prev.w <= label.x);
+        CHECK(label.x + label.w <= next.x);
+        CHECK(prev.y == next.y && prev.y == label.y);
+        // Nothing from the footer may reach up into this row.
+        for (int i = 3; i < n; ++i) CHECK(controls[i].y + controls[i].h < prev.y);
+    }
+
+    /* ---- the footer controls sit on one baseline, in reading order ---- */
+    {
+        const Box footer[] = { trackTick, trackLabel, prevRun, nextRun, recap, reset };
+        for (int i = 0; i < 6; ++i) CHECK(footer[i].cy == bottomY);
+        CHECK(rect(trackTick).x + rect(trackTick).w <= rect(trackLabel).x);
+        CHECK(rect(trackLabel).x + rect(trackLabel).w <= rect(prevRun).x);
+        CHECK(rect(prevRun).x + rect(prevRun).w <= rect(nextRun).x);
+        CHECK(rect(nextRun).x + rect(nextRun).w <= rect(recap).x);
+        CHECK(rect(recap).x + rect(recap).w <= rect(reset).x);
+        // ...and the last one still keeps a margin from the frame.
+        CHECK(rect(reset).x + rect(reset).w <= width - 8.f);
+        CHECK(rect(trackTick).x >= 8.f);
+    }
+
+    /* ---- session rows stack downward without gaps or overlaps ---- */
+    {
+        for (int row = 0; row < rows; ++row) {
+            const Rect band = rowBand(row);
+            CHECK(band.h > 28.f);                       // still tall enough to read
+            CHECK(band.x >= 4.f);
+            CHECK(band.x + band.w <= width - 4.f);
+            // The tick, the text and the Jump button all live inside the band.
+            CHECK(tickCx - 11.f >= band.x);
+            CHECK(textLeft >= band.x);
+            CHECK(leftOfJump() <= band.x + band.w);
+            CHECK(rowTextWidth > 200.f);
+            if (row + 1 < rows) {
+                const Rect below = rowBand(row + 1);
+                CHECK(!overlaps(band, below));
+                CHECK(band.y >= below.y + below.h);      // strictly above
+            }
+        }
+    }
+
+    /* ---- rows never touch the page row below them nor the header above ---- */
+    {
+        const float pageTop = rect(pageLabel).y + rect(pageLabel).h;
+        const Rect last = rowBand(rows - 1);
+        CHECK(last.y >= pageTop + 4.f);                 // clear of the page arrows
+        CHECK(rowBand(0).y + rowBand(0).h <= height - 60.f);   // below the header
+    }
+
+    /* ---- the header text has room under the title ---- */
     CHECK(listTop < height - 60.f);
+    CHECK(listTop > height - 110.f);
+    CHECK(totalsY + 6.f < rect(pageLabel).y);
 
     /* ---- the pause button stays on screen at both edges ---- */
     // Mirrors Hooks.cpp: position = win.width - margin - width/2.
@@ -65,7 +118,6 @@ int main() {
             std::exit(1);
         }
         ++checks;
-        (void)overlaps;
     }
 
     std::cout << "PASS menu layout (" << checks << " checks)\n";

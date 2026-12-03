@@ -8,8 +8,7 @@ namespace sp {
     /// Cached copy of the mod.json settings (kept in sync with the settings popup).
     struct Settings {
         bool        enabled          = true;   // master switch
-        bool        autoNextRun      = true;   // auto-advance when a Run's target is reached
-        bool        askOnPause       = true;   // one-time prompt when pausing
+        bool        autoNextRun      = true;   // advance to the next session/Run automatically
         bool        allowJump        = true;   // "Jump" buttons in the menu
         bool        showOverlay      = true;   // live overlay during practice
         float       overlayScale  = 1.f;
@@ -19,6 +18,11 @@ namespace sp {
         std::string        goalText           = "Goal!";
         cocos2d::ccColor3B goalColor          = cocos2d::ccc3(255, 200, 40);
         bool               goalColorIsDefault = true;     // still the overlay gold?
+
+        // Discord progress recaps (opt-in).
+        bool        discordEnabled = false;
+        std::string discordUrl;
+        bool        discordToasts  = true;
     };
 
     /// Default goal color: the gold of the info overlay text.
@@ -33,7 +37,7 @@ namespace sp {
     /// Stable, whitespace-free key used to persist practice data per level.
     std::string levelKey(GJGameLevel* level);
 
-    /// What the player answered when the pause menu prompt showed up.
+    /// Per-level switch inside the Practice+ menu ("Track" tick).
     enum class SessionChoice { Unanswered, Enabled, Skipped };
 
     void          setSessionChoice(SessionChoice choice);
@@ -45,8 +49,8 @@ namespace sp {
 
     /// Restarts the level from the given StartPos using GD's own switcher.
     bool jumpToStartPos(int startPosIndex);
-    /// 0-based StartPos index this Run ends at, or -1 for the 0% -> 100% Run.
-    int activeStartPosIndex();
-    /// 1-based StartPos # (1..N) of m_startPosObject, or 0.
+    /// 1-based session of the active Run that the player is working on.
+    int activeSessionNumber();
+    /// 1-based StartPos # of m_startPosObject, or 0.
     int rawStartPosNumber();
 }

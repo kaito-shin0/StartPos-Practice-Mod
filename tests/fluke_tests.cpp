@@ -1,5 +1,5 @@
-// v1.13: every Run is one from-0% session inside this level.
-// Run R ends at StartPos #R; the last Run ends at 100%.
+// v1.13: flukes are measured from wherever the session starts, so the first
+// session of every Run is "from 0%", and later sessions start at their StartPos.
 #include "Tracker.hpp"
 #include "TrackerStorage.hpp"
 #include "ZeroMode.hpp"
@@ -27,8 +27,8 @@ int main(int argc, char** argv) {
     if (argc == 3) {
         tracker.load("local-Fluke_Span_Test", "Fluke Span Test", 0);
         tracker.setStartPoses(poses);
-        // Both saved flukes survive: the 70% one on Run 3 and the real 100%
-        // completion on Run 9, which has the longer span and therefore wins.
+        // Both saved flukes survive: the 70% one on Run 3 session 1 and the real
+        // 100% completion on the final Run, which has the longer span and wins.
         auto const best = tracker.bestFluke();
         CHECK(best.has_value());
         CHECK(best->run == 9);
@@ -42,18 +42,21 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    /* ---- direct ranking: a longer span from 0% wins ---- */
-    // Target 10%, reached 70% -> a 70 point span.
-    sp::FlukeRecord zero70{1, 0, 0, 0.f, 10.f, 70.f};
-    // Target 40%, reached 55% -> a 55 point span.
-    sp::FlukeRecord zero55{5, 0, 4, 0.f, 40.f, 55.f};
-    // Target 45%, reached 50% -> a 5 point span.
-    sp::FlukeRecord zero5{2, 0, 1, 0.f, 45.f, 50.f};
+    /* ---- direct ranking: a longer span wins, wherever it starts ---- */
+    sp::FlukeRecord zero70{1, 0, 0, 0.f, 10.f, 70.f};    // 70 point span
+    sp::FlukeRecord zero55{5, 0, 4, 0.f, 40.f, 55.f};    // 55 point span
+    sp::FlukeRecord zero5{2, 0, 1, 0.f, 45.f, 50.f};     // 5 point span
     CHECK(sp::validFluke(zero70) && sp::validFluke(zero55) && sp::validFluke(zero5));
     CHECK(sp::flukeSpan(0.f, 70.f) == 70.f);
     CHECK(sp::betterFluke(zero70, zero55));
     CHECK(!sp::betterFluke(zero55, zero70));
     CHECK(sp::betterFluke(zero55, zero5));
+
+    // A later session's fluke is measured from its own StartPos.
+    sp::FlukeRecord fromSp3{3, 2, 5, 30.f, 60.f, 80.f};  // 50 point span
+    CHECK(sp::flukeSpan(fromSp3.from, fromSp3.reached) == 50.f);
+    CHECK(sp::betterFluke(zero55, fromSp3));   // 55 beats 50
+    CHECK(sp::betterFluke(zero70, fromSp3));   // 70 beats 50
 
     /* ---- a 100% goal needs a real completion, not a bar rounding ---- */
     sp::FlukeRecord final99{9, 0, -1, 0.f, 100.f, 99.9f};
@@ -67,15 +70,20 @@ int main(int argc, char** argv) {
     sp::FlukeRecord pastGoal{1, 0, 0, 0.f, 10.f, 14.f};
     CHECK(sp::validFluke(pastGoal));
 
+    /* ---- a level with no flukes reports none (checked before the main level,
+            because the tracker is a singleton and loading a level resets it) ---- */
+    tracker.load("clean", "Clean", 3);
+    tracker.setStartPoses({poses[0]});
+    CHECK(!tracker.bestFluke().has_value());
+
     /* ---- attempt tracking ---- */
     tracker.load("local-Fluke_Span_Test", "Fluke Span Test", 0);
     tracker.setStartPoses(poses);
     CHECK(tracker.runNumber() == 1);
-    CHECK(tracker.maxRun() == 9);      // 8 StartPos + the 0% -> 100% Run
-    CHECK(tracker.sessions().size() == 1);
+    CHECK(tracker.maxRun() == 9);        // 8 StartPos + the full Run
+    CHECK(tracker.sessionCount() == 9);  // SP1..SP8 then 100%
 
-    // Run 1 targets SP1 (10%): progress before the target is recorded as the
-    // best percent but is not a fluke.
+    // Run 1 session 1 is 0% -> SP1 (10%): before the target is not a fluke.
     sp::AttemptState a1;
     CHECK(a1.begin(tracker.epoch(), 1, 0, 0));
     tracker.addAttempt(0, 1);
@@ -86,7 +94,7 @@ int main(int argc, char** argv) {
     CHECK(tracker.sessions()[0].deaths == 1);
     CHECK(tracker.sessions()[0].endStartPos == 0);
 
-    // Same Run, passing the target and continuing: that is a fluke.
+    // Same session, passing the target and continuing: that is a fluke.
     sp::AttemptState a1b;
     CHECK(a1b.begin(tracker.epoch(), 1, 0, 0));
     a1b.goalReached = true;
@@ -95,7 +103,7 @@ int main(int argc, char** argv) {
     CHECK(tracker.sessions()[0].flukeGoal == 10.f);
     CHECK(tracker.bestFluke()->reached == 14.f);
 
-    // Run 3 targets SP3 (30%); a longer fluke from 0% wins.
+    // Run 3 session 1 starts at 0% and ends at SP3 (30%); a longer fluke wins.
     tracker.selectRun(3);
     sp::AttemptState a3;
     CHECK(a3.begin(tracker.epoch(), 3, 0, 0));
@@ -105,13 +113,30 @@ int main(int argc, char** argv) {
     CHECK(tracker.sessions()[0].best == 70.f);
     CHECK(tracker.sessions()[0].bestFluke == 70.f);
     CHECK(tracker.sessions()[0].flukeGoal == 30.f);   // the target it fluked past
-    auto const best = tracker.bestFluke();
+    auto best = tracker.bestFluke();
     CHECK(best.has_value());
     CHECK(best->run == 3 && best->from == 0.f && best->reached == 70.f);
     CHECK(sp::flukeSpan(best->from, best->reached) == 70.f);
 
-    // Run 9 is the 0% -> 100% Run; dying at 95% must not fake a 100% completion.
-    tracker.selectRun(9);
+    /* ---- a later session measures its fluke from its own StartPos ---- */
+    // Run 1 session 3 is SP2 -> SP3 (20% -> 30%). Reaching 45% spans 25 points.
+    CHECK(tracker.selectRun(1));
+    CHECK(tracker.selectSession(3));
+    sp::AttemptState a1c;
+    CHECK(a1c.begin(tracker.epoch(), 1, 2, 0));
+    tracker.addAttempt(2, 1);
+    tracker.trackAttempt(a1c, 45.f, 4.0);
+    tracker.finishAttempt(a1c, 45.f, true);
+    CHECK(tracker.sessions()[2].from == 20.f);
+    CHECK(tracker.sessions()[2].bestFluke == 45.f);
+    CHECK(tracker.sessions()[2].flukeGoal == 30.f);
+    // 70 points (Run 3) is still the best, so the summary does not change.
+    best = tracker.bestFluke();
+    CHECK(best.has_value());
+    CHECK(best->run == 3);
+
+    // The final Run is 0% -> 100%; dying at 95% must not fake a completion.
+    CHECK(tracker.selectRun(9));
     sp::AttemptState a9;
     CHECK(a9.begin(tracker.epoch(), 9, 0, 0));
     tracker.addAttempt(0, 9);
@@ -129,17 +154,9 @@ int main(int argc, char** argv) {
     CHECK(tracker.sessions()[0].bestFluke == 100.f);
 
     // Manual check never fabricates a fluke.
-    tracker.selectRun(2);
-    tracker.toggleChecked(2, false);
+    CHECK(tracker.selectRun(2));
+    tracker.toggleChecked(2, 1, false);
     CHECK(tracker.sessions()[0].bestFluke == 0.f);
-
-    /* ---- a level with no flukes reports none ---- */
-    {
-        auto fresh = sp::Tracker::get();
-        fresh.load("clean", "Clean", 3);
-        fresh.setStartPoses({poses[0]});
-        CHECK(!fresh.bestFluke().has_value());
-    }
 
     tracker.save();
     std::cout << "PASS from-0% flukes and 100% protection (" << checks << " checks)\n";

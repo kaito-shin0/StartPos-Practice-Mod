@@ -146,6 +146,9 @@ namespace sp {
         bool ended = false;
         bool goalReached = false;
         bool finishedLevel = false;
+        /// Set once the session's target was passed: later time belongs to the
+        /// next session's practice, so this one stops the clock.
+        bool crossedTarget = false;
 
         bool begin(std::uint64_t currentEpoch, int currentRun, int index, float best) {
             if (epoch != currentEpoch) { *this = {}; epoch = currentEpoch; }

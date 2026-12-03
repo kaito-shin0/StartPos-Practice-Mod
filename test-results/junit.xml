@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="startpos-practice" tests="6">
-  <testcase name="tracker, Runs, targets, legacy migration"/>
+<testsuite name="startpos-practice" tests="7">
+  <testcase name="tracker, Runs, sessions, legacy migration"/>
   <testcase name="tracker reload persistence"/>
   <testcase name="from-0% flukes and 100% protection"/>
   <testcase name="fluke reload persistence"/>
-  <testcase name="from-0% Run rule"/>
-  <testcase name="pause-menu button layout"/>
+  <testcase name="from-0% session ladder"/>
+  <testcase name="menu layout, no overlaps"/>
+  <testcase name="Discord recap wording"/>
 </testsuite>

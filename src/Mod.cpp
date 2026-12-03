@@ -1,5 +1,7 @@
 #include "Mod.hpp"
 
+#include "Discord.hpp"
+
 #include <cctype>
 #include <memory>
 #include <string>
@@ -33,11 +35,22 @@ void reloadSettings() {
     }
     g_settings.enabled          = mod->getSettingValue<bool>("enabled");
     g_settings.autoNextRun      = mod->getSettingValue<bool>("auto-next-run");
-    g_settings.askOnPause       = mod->getSettingValue<bool>("ask-on-pause");
     g_settings.allowJump     = mod->getSettingValue<bool>("allow-jump");
     g_settings.showOverlay   = mod->getSettingValue<bool>("show-overlay");
     g_settings.overlayScale  = static_cast<float>(mod->getSettingValue<double>("overlay-scale"));
     g_settings.overlayCorner = mod->getSettingValue<std::string>("overlay-corner");
+
+    // A changed or disabled webhook must never deliver a queued recap later.
+    const bool        hadDiscord = g_settings.discordEnabled;
+    const std::string oldUrl     = g_settings.discordUrl;
+
+    g_settings.discordEnabled = mod->getSettingValue<bool>("discord-enabled");
+    g_settings.discordUrl     = mod->getSettingValue<std::string>("discord-url");
+    g_settings.discordToasts  = mod->getSettingValue<bool>("discord-toasts");
+
+    if ((hadDiscord && !g_settings.discordEnabled) || oldUrl != g_settings.discordUrl) {
+        discord::cancelPending();
+    }
 }
 
 std::string levelKey(GJGameLevel* level) {
@@ -68,8 +81,7 @@ SessionChoice sessionChoice() {
 
 bool trackingActive() {
     if (!g_settings.enabled) return false;
-    if (g_choice == SessionChoice::Enabled) return true;
-    if (!g_settings.askOnPause && g_choice == SessionChoice::Unanswered) return true;
-    return false;
+    // Tracking is on by default; the menu's Track tick can pause it for a level.
+    return g_choice != SessionChoice::Skipped;
 }
 }
